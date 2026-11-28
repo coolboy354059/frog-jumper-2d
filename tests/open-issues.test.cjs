@@ -60,7 +60,7 @@ test('game and worker allow the same skins',()=>{
   assert.ok(a&&b);assert.deepEqual(Function('return '+a[1])().sort(),Function('return '+b[1])().sort());
 });
 test('new embedded PNG skins are in the shop with valid sprite data',()=>{
-  for(const [id,price] of [['pirate',140],['superhero',165],['wizard',195],['astronaut',220]]){
+  for(const [id,price] of [['pirate',250],['superhero',300],['wizard',350],['astronaut',400]]){
     assert.ok(html.includes(`{id:'${id}',kind:'skin'`),`${id} missing from shop items`);
     assert.ok(html.includes(`id:'${id}',kind:'skin',name:`)&&html.includes(`price:${price}`),`${id} price changed`);
     const m=html.match(new RegExp(`${id}:\\{image:new Image\\(\\),src:'data:image/png;base64,([A-Za-z0-9+/=]+)'\\}`));
@@ -71,8 +71,8 @@ test('new embedded PNG skins are in the shop with valid sprite data',()=>{
   }
   assert.ok(html.includes('EMBEDDED_SKIN_IMAGES[equippedSkin]'));
 });
-test('Black Friday sale prices are 45% off every shop item',()=>{
-  const expected={black:35,ocean:85,jupiter:330,gold:165,ninja:360,car:440,dinosaur:165,bee:165,king:825,baggy:330,kiera:165,teo:165,buff:220,steve:165,rainbow:165,popcorn:165,flowerpot:165,spiky:145,longneck:175,glider:195,fishbone:160,bigeyes:165,mouse:145,bear:180,longbeak:165,bunny:195,boxbot:230,kitty:185,chick:165,alien:250,poppy:0,usflag:275,pirate:140,superhero:165,wizard:195,astronaut:220,tv:275};
+test('shop prices are the normal (non-sale) prices',()=>{
+  const expected={black:60,ocean:150,jupiter:600,gold:300,ninja:650,car:800,dinosaur:300,bee:300,king:1500,baggy:600,kiera:300,teo:300,buff:400,steve:300,rainbow:300,popcorn:300,flowerpot:300,spiky:260,longneck:320,glider:350,fishbone:290,bigeyes:300,mouse:260,bear:330,longbeak:300,bunny:350,boxbot:420,kitty:340,chick:300,alien:450,poppy:0,usflag:500,pirate:250,superhero:300,wizard:350,astronaut:400,tv:500};
   const found={};
   for(const m of html.matchAll(/\{id:'([a-z]+)',kind:'(?:skin|hat)',name:'[^']*',price:(\d+),emoji:/g))found[m[1]]=Number(m[2]);
   assert.deepEqual(found,expected);
@@ -287,7 +287,7 @@ test('menu frame loop runs and animates without a controller',()=>{
     ${ensure}${frame}ensureFrameLoop();const scheduled=rafId;frame(1000);frame(1016);return {scheduled,renders,elapsed};`)();
   assert.equal(result.scheduled,1,'menu should schedule frames with no gamepad');
   assert.ok(result.renders>=2,'menu should keep rendering');
-  assert.ok(result.elapsed>0,'menu background time should advance so turkeys and clouds move');
+  assert.ok(result.elapsed>0,'menu background time should advance so clouds move');
 });
 
 test('every Adventure and Boss jump stays within the frog jump height',()=>{
@@ -460,8 +460,8 @@ test('worker /crash and /crashes routes work end to end',async()=>{
   assert.equal((await health.json()).ok,true,'existing health route still works');
 });
 
-test('shop shows the Black Friday sale banner',()=>{
+test('shop has no Black Friday sale banner (sale ended)',()=>{
   const code=part('function showShop(','overlay.querySelectorAll');
-  assert.ok(code.includes('<p class="sale-banner">BLACK FRIDAY 45% OFF</p>'),'shop should show the BLACK FRIDAY 45% OFF banner at the top');
-  assert.ok(html.includes('.sale-banner{'),'sale banner should have matching shop styling');
+  assert.ok(!code.includes('sale-banner'),'shop should not show a sale banner after the sale ended');
+  assert.ok(!html.includes('.sale-banner{'),'sale banner styling should be gone after the sale ended');
 });
