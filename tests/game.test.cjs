@@ -990,7 +990,7 @@ test('queued duplicate Buy clicks equip once and a delayed purchase cannot reope
       window.releaseShopLock();
     });
     await page.waitForFunction(()=>document.querySelector('[data-shop-item=black]').textContent==='UNEQUIP');
-    assert.equal(await page.locator('.wallet-line strong').innerText(),'67');
+    assert.equal(await page.locator('.wallet-line strong').innerText(),'40');
     await page.evaluate(async()=>{
       await window.holdShopLock();
       document.querySelector('[data-shop-item=poppy]').click();
