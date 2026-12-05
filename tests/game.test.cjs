@@ -853,8 +853,8 @@ test('gamepad menu button can pause and resume gameplay', async () => {
 
 async function assertVisibleText(page,text) {
   const matches=page.locator('#overlay').getByText(text,{exact:true});
-  assert.ok(await matches.count()>0,'Expected visible text: '+text);
   await matches.first().waitFor({state:'visible'});
+  assert.ok(await matches.count()>0,'Expected visible text: '+text);
 }
 async function assertHidden(page,selector) {
   await page.locator(selector).waitFor({state:'hidden'});
