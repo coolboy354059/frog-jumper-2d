@@ -374,9 +374,12 @@ export class FrogRoom {
     try { data = JSON.parse(message); } catch (_) { return; }
     if (!data || typeof data !== "object") return;
     if (data.type === "cosmetics") {
+      const now = Date.now();
+      if (now - (player.cosmeticsAt || 0) < 250) return;
       const skin = cleanSkin(data.skin);
       const hat = cleanHat(data.hat);
       if (skin === player.skin && hat === player.hat) return;
+      player.cosmeticsAt = now;
       player.skin = skin;
       player.hat = hat;
       ws.serializeAttachment(player);
