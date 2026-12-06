@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-05 — Fix Robot Race: clamp the robot's jump-height estimate so its airtime math never produces NaN on tall jumps. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix Math Mode: one correct answer opens the portal even if time runs out on the second question, matching the game's own instructions. -->
 <!-- CHANGE LOG: 2026-12-05 — Update the bug-fix branch with main: the Black Friday sale stays ended and normal shop prices are kept. -->
 <!-- CHANGE LOG: 2026-11-28 — Black Friday sale ended: normal shop prices restored, sale banner removed. -->
@@ -1554,7 +1555,9 @@
         // Aim for the middle of the next platform instead of jumping blindly
         // near the edge. Estimate airtime from the height difference, then
         // begin the jump at the position that puts the robot over that target.
-        const rise=next.y-current.y;
+        // Clamp the rise below the frog's max jump height (~135.8px) so the
+        // airtime square root never goes negative and produces NaN.
+        const rise=Math.min(next.y-current.y,135);
         const airtime=(655+Math.sqrt(655*655+4*790*rise))/1580;
         // Land near the left side to preserve runway for the following jump.
         const landingX=next.x+Math.min(8,(next.w-robot.w)*0.5);
