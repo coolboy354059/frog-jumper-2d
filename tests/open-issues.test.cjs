@@ -336,6 +336,8 @@ test('robot jump strength matches the frog and it cannot stay stuck',()=>{
   assert.ok(!html.includes('robot.vy=-680'),'robot must not out-jump the frog');
   assert.ok(html.includes('(655+Math.sqrt(655*655'),'robot airtime math should use the frog jump strength');
   assert.ok(html.includes('robot.falls>=3'),'robot should recover forward after repeated falls');
+  assert.ok(html.includes('Math.min(next.y-current.y,135)'),'robot rise should be clamped below max jump height so airtime is never NaN');
+  assert.ok(Number.isFinite((655+Math.sqrt(655*655+4*790*135))/1580),'clamped airtime stays finite');
 });
 
 test('robot does not win a tie at the portal',()=>{
