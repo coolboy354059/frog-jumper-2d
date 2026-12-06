@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-05 — Fix Math Mode: one correct answer opens the portal even if time runs out on the second question, matching the game's own instructions. -->
 <!-- CHANGE LOG: 2026-12-05 — Update the bug-fix branch with main: the Black Friday sale stays ended and normal shop prices are kept. -->
 <!-- CHANGE LOG: 2026-11-28 — Black Friday sale ended: normal shop prices restored, sale banner removed. -->
 <!-- CHANGE LOG: 2026-11-25 — Keep fallback progress records separate from native browser locks. -->
@@ -1254,7 +1255,7 @@
   function finishMathQuiz(quiz){
     if(quiz!==mathQuiz)return;
     clearMathQuiz();
-    if(quiz.index===quiz.questions.length&&quiz.correct>0)completeLevel(quiz.feedback);
+    if(quiz.correct>0)completeLevel(quiz.feedback);
     else showOverlay('mathRetry',{text:quiz.feedback+' Try two new questions at this portal.'});
   }
   function syncMathQuizVisibility(quiz,now){
