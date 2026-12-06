@@ -20,6 +20,8 @@ const MAX_CRASH_SOURCE = 200;
 const MAX_CRASH_STACK = 1000;
 const CRASH_RATE_WINDOW_MS = 60_000;
 const CRASH_RATE_MAX = 20;
+const CREATE_RATE_WINDOW_MS = 60_000;
+const CREATE_RATE_MAX_PER_IP = 10;
 function cleanCrash(body) {
   const line = Number(body.line), col = Number(body.col);
   return {
@@ -102,6 +104,18 @@ export default {
     }
 
     if (url.pathname === "/api/rooms" && request.method === "POST") {
+      // Rate-limit room creation per IP through the singleton gate object so
+      // one script cannot create unlimited rooms.
+      const createIp = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+      const gate = env.ROOMS.get(env.ROOMS.idFromName(CRASH_LOG_NAME));
+      const gateResponse = await gate.fetch("https://room.internal/create-rate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ip: createIp }),
+      });
+      if (gateResponse.status === 429) {
+        return json({ error: "Too many rooms created. Wait a minute and try again." }, 429, headers);
+      }
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object with a game mode." }, 400, headers);
       const mode = ALLOWED_MODES.has(body.mode) ? body.mode : null;
@@ -189,6 +203,23 @@ export class FrogRoom {
       await this.ctx.storage.put({ created: true, mode: body.mode, startedAt: this.roomStartedAt });
       await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
       return json({ ok: true, mode: body.mode });
+    }
+
+    // Room-creation rate gate lives in the singleton instance of this class,
+    // so it is handled before the room-created check below.
+    if (url.pathname === "/create-rate" && request.method === "POST") {
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object with an ip." }, 400);
+      const ip = String(body.ip || "unknown").slice(0, 64);
+      const now = Date.now();
+      const logKey = "createrate:" + ip;
+      const recent = ((await this.ctx.storage.get(logKey)) || []).filter(t => now - t < CREATE_RATE_WINDOW_MS);
+      if (recent.length >= CREATE_RATE_MAX_PER_IP) {
+        return json({ error: "Too many rooms created. Wait a minute and try again." }, 429);
+      }
+      recent.push(now);
+      await this.ctx.storage.put(logKey, recent);
+      return json({ ok: true });
     }
 
     // Crash log lives in its own singleton instance of this class, so it is
