@@ -87,16 +87,22 @@ export default {
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object describing the crash." }, 400, headers);
       const log = env.ROOMS.get(env.ROOMS.idFromName(CRASH_LOG_NAME));
+      const crashIp = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
       const response = await log.fetch("https://room.internal/crash", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(cleanCrash(body)),
+        body: JSON.stringify({ ...cleanCrash(body), ip: crashIp }),
       });
       const result = await response.json().catch(() => ({}));
       return json(result, response.status, headers);
     }
 
     if (url.pathname === "/crashes" && request.method === "GET") {
+      // Crash reports are debug output, not public data: require a real
+      // allowed Origin header instead of letting no-Origin requests through.
+      const crashOrigin = request.headers.get("Origin") || "";
+      const allowedList = (env.ALLOWED_ORIGINS || "https://coolboy354059.github.io").split(",").map(v => v.trim());
+      if (!allowedList.includes(crashOrigin)) return json({ error: "Crash reports are not public." }, 403, headers);
       const log = env.ROOMS.get(env.ROOMS.idFromName(CRASH_LOG_NAME));
       const response = await log.fetch("https://room.internal/crashes");
       const result = await response.json().catch(() => ({ crashes: [] }));
@@ -229,9 +235,15 @@ export class FrogRoom {
       if (!body) return json({ error: "Send a JSON object describing the crash." }, 400);
       const crashes = (await this.ctx.storage.get("crashes")) || [];
       const now = Date.now();
-      if (crashes.filter(c => now - c.atMs < CRASH_RATE_WINDOW_MS).length >= CRASH_RATE_MAX) {
+      // Limit per IP so one spammer cannot block everyone else's reports.
+      const ip = String(body.ip || "unknown").slice(0, 64);
+      const logKey = "crashrate:" + ip;
+      const recent = ((await this.ctx.storage.get(logKey)) || []).filter(t => now - t < CRASH_RATE_WINDOW_MS);
+      if (recent.length >= CRASH_RATE_MAX) {
         return json({ error: "Too many crash reports. Try again later." }, 429);
       }
+      recent.push(now);
+      await this.ctx.storage.put(logKey, recent);
       crashes.push({ at: new Date(now).toISOString(), atMs: now, ...cleanCrash(body) });
       await this.ctx.storage.put("crashes", crashes.slice(-MAX_CRASHES));
       return json({ ok: true }, 201);
