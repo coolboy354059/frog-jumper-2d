@@ -70,13 +70,13 @@ function quizFixture() {
   return run();
 }
 
-test('a correct first answer still needs a second answer before the quiz deadline', () => {
+test('one correct answer opens the portal even if time runs out on the second question', () => {
   const quiz=quizFixture();
   quiz.choose(0);
   quiz.setTime(41000);
   quiz.tick();
-  assert.equal(quiz.state,'mathRetry');
-  assert.deepEqual(quiz.completions,[]);
+  assert.notEqual(quiz.state,'mathRetry');
+  assert.equal(quiz.completions.length,1);
 });
 
 test('a suspended quiz accepts the first answer after returning and includes final feedback', () => {

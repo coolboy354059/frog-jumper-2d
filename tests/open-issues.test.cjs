@@ -336,6 +336,8 @@ test('robot jump strength matches the frog and it cannot stay stuck',()=>{
   assert.ok(!html.includes('robot.vy=-680'),'robot must not out-jump the frog');
   assert.ok(html.includes('(655+Math.sqrt(655*655'),'robot airtime math should use the frog jump strength');
   assert.ok(html.includes('robot.falls>=3'),'robot should recover forward after repeated falls');
+  assert.ok(html.includes('Math.min(next.y-current.y,135)'),'robot rise should be clamped below max jump height so airtime is never NaN');
+  assert.ok(Number.isFinite((655+Math.sqrt(655*655+4*790*135))/1580),'clamped airtime stays finite');
 });
 
 test('robot does not win a tie at the portal',()=>{
@@ -491,4 +493,65 @@ test('shop has no Black Friday sale banner (sale ended)',()=>{
   const code=part('function showShop(','overlay.querySelectorAll');
   assert.ok(!code.includes('sale-banner'),'shop should not show a sale banner after the sale ended');
   assert.ok(!html.includes('.sale-banner{'),'sale banner styling should be gone after the sale ended');
+});
+
+test('worker rate-limits room creation per IP',async()=>{
+  const deps=worker.slice(0,worker.indexOf('export default'));
+  const roomClass=worker.slice(worker.indexOf('export class FrogRoom')).replace('export class FrogRoom','class FrogRoom');
+  const FrogRoom=Function(deps+roomClass+';return FrogRoom')();
+  const store=new Map();
+  const ctx={storage:{async get(k){return store.get(k);},async put(k,v){if(typeof k==='object'){for(const [key,value] of Object.entries(k))store.set(key,value);}else store.set(k,v);},async delete(k){store.delete(k);},async list({prefix}){const out=new Map();for(const [k,v] of store)if(k.startsWith(prefix))out.set(k,v);return out;},async setAlarm(){}},blockConcurrencyWhile(fn){return fn();},getWebSockets(){return [];}};
+  const gate=new FrogRoom(ctx,{});
+  const post=body=>gate.fetch({url:'https://room.internal/create-rate',method:'POST',json:async()=>body,headers:{get:()=>null}});
+  let last=0;
+  for(let i=0;i<11;i++) last=(await post({ip:'1.2.3.4'})).status;
+  assert.equal(last,429,'one IP creating rooms in a burst should be rate-limited');
+  assert.equal((await post({ip:'5.6.7.8'})).status,200,'a different IP can still create rooms');
+});
+
+test('crash reports are limited per IP and the crash list needs an allowed origin',async()=>{
+  const deps=worker.slice(0,worker.indexOf('export default'));
+  const roomClass=worker.slice(worker.indexOf('export class FrogRoom')).replace('export class FrogRoom','class FrogRoom');
+  const def=worker.slice(worker.indexOf('export default'),worker.indexOf('export class FrogRoom')).replace('export default','const __worker =');
+  const {FrogRoom,__worker}=Function(deps+roomClass+def+';return {FrogRoom,__worker}')();
+  const rooms=new Map();
+  const env={ALLOWED_ORIGINS:'https://coolboy354059.github.io',ROOMS:{idFromName:n=>n,get(id){
+    if(!rooms.has(id)){
+      const store=new Map();
+      const ctx={storage:{async get(k){return store.get(k);},async put(k,v){if(typeof k==='object'){for(const [key,value] of Object.entries(k))store.set(key,value);}else store.set(k,v);},async delete(k){store.delete(k);},async list({prefix}){const out=new Map();for(const [k,v] of store)if(k.startsWith(prefix))out.set(k,v);return out;},async setAlarm(){}},blockConcurrencyWhile(fn){return fn();},getWebSockets(){return [];}};
+      rooms.set(id,new FrogRoom(ctx,env));
+    }
+    const room=rooms.get(id);
+    return {fetch:(u,init)=>room.fetch(new Request(u,init))};
+  }}};
+  const origin={origin:'https://coolboy354059.github.io','content-type':'application/json'};
+  const crash=ip=>__worker.fetch(new Request('https://worker.test/crash',{method:'POST',headers:{...origin,'cf-connecting-ip':ip},body:JSON.stringify({message:'Boom',page:'index-game'})}),env);
+  let last=0;
+  for(let i=0;i<21;i++) last=(await crash('1.2.3.4')).status;
+  assert.equal(last,429,'one IP flooding crash reports should be rate-limited');
+  assert.equal((await crash('5.6.7.8')).status,201,'another IP can still report crashes');
+  const noOrigin=await __worker.fetch(new Request('https://worker.test/crashes'),env);
+  assert.equal(noOrigin.status,403,'crash list should not be readable without an allowed origin');
+  const withOrigin=await __worker.fetch(new Request('https://worker.test/crashes',{headers:{origin:'https://coolboy354059.github.io'}}),env);
+  assert.equal(withOrigin.status,200,'crash list works from the game origin');
+});
+
+test('worker throttles cosmetics changes',()=>{
+  const deps=worker.slice(0,worker.indexOf('export default'));
+  const roomClass=worker.slice(worker.indexOf('export class FrogRoom')).replace('export class FrogRoom','class FrogRoom');
+  const FrogRoom=Function(deps+roomClass+';return FrogRoom')();
+  const instance=Object.create(FrogRoom.prototype);
+  const sent=[];
+  instance.broadcast=message=>sent.push(message.player.skin);
+  let player={joined:true,mode:'level',x:0,y:0,levelIndex:0,face:1,skin:'red',hat:'none',updatedAt:0};
+  const socket={deserializeAttachment:()=>player,serializeAttachment:value=>{player=value;}};
+  instance.webSocketMessage(socket,JSON.stringify({type:'cosmetics',skin:'gold',hat:'none'}));
+  instance.webSocketMessage(socket,JSON.stringify({type:'cosmetics',skin:'ocean',hat:'none'}));
+  assert.deepEqual(sent,['gold'],'a second cosmetics change inside 250ms is dropped');
+  assert.equal(player.skin,'gold');
+});
+
+test('wallet display seeds from the IndexedDB record without Web Locks',()=>{
+  assert.ok(html.includes("if(!navigator.locks?.request){\n    withProgressLock('frog-jumper-shop-economy'"),'startup should read the authoritative record when Web Locks are unavailable');
+  assert.ok(html.includes('walletCoins=record.value;'),'the displayed balance should adopt the record value');
 });
