@@ -12,6 +12,7 @@
 <!-- CHANGE LOG: 2026-11-25 — Keep checkpoints safe, make platform landings and races consistent, and fix low-frame-rate play and rendering. -->
 <!-- CHANGE LOG: 2026-11-25 — Scope coin saves to the run that earned them and track banked pickups individually. -->
 <!-- CHANGE LOG: 2026-12-12 — Add Galaxy, Snow, Lava, Axolotl, Panda, and Robo Ribbit frog skins to the shop and player renderer with vector-drawn artwork and saved shop unlock support. -->
+<!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
 <!-- CHANGE LOG: 2026-11-25 — Require two distinct Math Mode answers, preserve quiz time across tab switches, and show the final answer. -->
 <!-- CHANGE LOG: 2026-11-23 — Add a BLACK FRIDAY 45% OFF banner at the top of the shop. -->
@@ -97,7 +98,7 @@
   .maintenance-screen[hidden]{display:none}
   .maintenance-card{width:min(100%,460px);padding:30px 24px;border:1px solid #ffffff30;border-radius:22px;background:#102b36;box-shadow:0 24px 80px #0008}
   .maintenance-icon{font-size:56px;line-height:1.2}.maintenance-card h2{margin:10px 0;font-size:clamp(28px,7vw,42px);letter-spacing:-.04em}.maintenance-card p{margin:0;color:#d2e8e0;font-size:16px;line-height:1.6}
-  .big-frog{font-size:clamp(36px,8vw,62px);line-height:1;margin-bottom:4px}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
+  .big-frog{font-size:clamp(36px,8vw,62px);line-height:1;margin-bottom:4px}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card h2.christmas-title{background:linear-gradient(92deg,#ff8a93 0%,#ffd23e 48%,#7bd1a0 100%);-webkit-background-clip:text;background-clip:text;color:transparent}.overlay-card p.christmas-banner{font-weight:900;font-size:17px;color:#ffd9de;letter-spacing:.03em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
   .below{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:11px 2px 0;color:#c4ddd5;font-size:12px}.key{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);font-weight:900;color:#f5fff9}
   .shop-card{max-height:90%;overflow:auto}
   .wallet-line{font-size:18px!important;margin:8px 0 14px!important;color:#ffe28a!important}
@@ -614,6 +615,11 @@
   let checkpoint = {x:40,y:479};
   let infiniteWorld = null;
   let particles = [];
+  // Seasonal snowfall for the 2026-12-12 Christmas update: a small fixed set
+  // of flakes drifts over the menu and gameplay. Positions advance in frame()
+  // via stepSnowfall(); drawSnowfall() paints them on top of each render.
+  const SNOWFLAKE_COUNT = 64;
+  let snowflakes = [];
   const input = {left:false,right:false,jumpBuffer:0};
   const heldMovementKeys = new Map();
   const keyboardInput = {left:false,right:false};
@@ -1357,6 +1363,13 @@
       overlay.querySelector('.button-row').before(clockLabel);
     }
     if(kind==='menu'){
+      // Christmas update: festive banner and a holiday-colored title accent.
+      const heading=overlay.querySelector('h2');
+      if(heading)heading.classList.add('christmas-title');
+      const banner=document.createElement('p');
+      banner.className='christmas-banner';
+      banner.textContent='🎄 Merry Christmas! 🎄';
+      overlay.querySelector('.button-row').before(banner);
       const racingLink=document.createElement('a');
       racingLink.className='action ghost';
       racingLink.href='https://coolboy354059.github.io/frog-racing/';
@@ -2219,6 +2232,14 @@
         ctx.fillStyle='#ffd23e';ctx.beginPath();ctx.arc(15,27.5,1.3,0,Math.PI*2);ctx.fill();
         ctx.fillStyle='#6ff2e5';ctx.beginPath();ctx.arc(21,27.5,1.3,0,Math.PI*2);ctx.fill();
       }
+      if(equippedSkin==='red'){
+        // Christmas update: a Santa hat for the red starter frog — a floppy
+        // red cap with a white brim and pom-pom over the head bumps.
+        skinPoly([[8,2],[28,2],[31,-11]],'#d8404f','#9c2733');
+        roundedRect(5,-1,26,6,3,'#ffffff','#c9d6dd');
+        ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(31,-11,3.6,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle='#eef6f9';ctx.beginPath();ctx.arc(30,-12,1.4,0,Math.PI*2);ctx.fill();
+      }
     }
     // PNG hats are positioned above the frog and can be worn with either skin.
     if(equippedHat==='black' && blackHatImage.complete && blackHatImage.naturalWidth>0){
@@ -2271,6 +2292,22 @@
     // The robot is identified by its appearance, without a text label.
   }
   function drawParticles(){if(reduceMotion)return;for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/p.maxLife);ctx.fillStyle=p.color;ctx.fillRect(p.x-cameraX,p.y,p.size,p.size);}ctx.globalAlpha=1;}
+  function stepSnowfall(delta){
+    if(reduceMotion)return;
+    if(!snowflakes.length){for(let i=0;i<SNOWFLAKE_COUNT;i++)snowflakes.push({x:(i*149.3)%W,y:(i*211.7)%H,r:1.1+(i%3)*.8,speed:13+(i%5)*6,sway:.6+(i%4)*.35,phase:i*1.93});}
+    for(const f of snowflakes){
+      f.y+=f.speed*delta;
+      f.x+=Math.sin(elapsed*1.1+f.phase)*f.sway*22*delta;
+      if(f.y>H+5){f.y=-5;f.x=Math.random()*W;}
+      if(f.x<-6)f.x+=W+12;else if(f.x>W+6)f.x-=W+12;
+    }
+  }
+  function drawSnowfall(){
+    if(reduceMotion||!snowflakes.length)return;
+    ctx.save();ctx.fillStyle='#ffffff';
+    for(const f of snowflakes){ctx.globalAlpha=.3+.4*Math.abs(Math.sin(f.phase+elapsed*.4));ctx.beginPath();ctx.arc(f.x,f.y,f.r,0,Math.PI*2);ctx.fill();}
+    ctx.restore();
+  }
   function render(){
     drawBackground();
     if(achievementNoticeTime>0){
@@ -2289,6 +2326,7 @@
     drawRobot();
     if(player)drawPlayer();
     drawRemotePlayers();
+    if(typeof drawSnowfall==='function')drawSnowfall();
     // Keep the gameplay view free of extra text labels, as in the sketch.
     if(state==='paused'){
       ctx.fillStyle='#061c28a8';ctx.fillRect(0,0,W,H);
@@ -2363,6 +2401,7 @@
     pollGamepad();
     if(!lastTime)lastTime=now;
     const delta=Math.min(FIXED_DT*16,Math.max(0,(now-lastTime)/1000));lastTime=now;
+    if((state==='playing'||state==='menu')&&typeof stepSnowfall==='function')stepSnowfall(delta);
     if((state==='playing'||state==='menu')&&achievementNoticeTime>0)achievementNoticeTime=Math.max(0,achievementNoticeTime-delta);
     if(state==='playing'){
       accumulator+=delta;
