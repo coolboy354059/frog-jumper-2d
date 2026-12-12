@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-12 — Turn ON maintenance mode at Teo's request: an early MAINTENANCE_MODE redirect at the top of <head> sends every visitor to the standalone maintenance.html page. To reopen the game, set MAINTENANCE_MODE to false or delete that script block. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix wallet display: on browsers without Web Locks, seed the shown coin balance from the authoritative IndexedDB record at startup. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix Robot Race: clamp the robot's jump-height estimate so its airtime math never produces NaN on tall jumps. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix Math Mode: one correct answer opens the portal even if time runs out on the second question, matching the game's own instructions. -->
@@ -62,6 +63,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- MAINTENANCE MODE (2026-12-12): While MAINTENANCE_MODE is true, every visitor is sent to maintenance.html instead of loading the game. To turn maintenance off, set MAINTENANCE_MODE to false or delete this script block. -->
+<script>
+  const MAINTENANCE_MODE = true;
+  if (MAINTENANCE_MODE) window.location.replace('maintenance.html');
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#102b36">
 <title>Frog Jumper 2D — Free Online Frog Platform Game</title>
