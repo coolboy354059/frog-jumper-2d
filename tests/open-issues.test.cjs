@@ -74,7 +74,7 @@ test('new embedded PNG skins are in the shop with valid sprite data',()=>{
   assert.ok(html.includes('EMBEDDED_SKIN_IMAGES[equippedSkin]'));
 });
 test('shop prices are the normal (non-sale) prices',()=>{
-  const expected={black:60,ocean:150,jupiter:600,gold:300,ninja:650,car:800,dinosaur:300,bee:300,king:1500,baggy:600,kiera:300,teo:300,buff:400,steve:300,rainbow:300,popcorn:300,flowerpot:300,spiky:260,longneck:320,glider:350,fishbone:290,bigeyes:300,mouse:260,bear:330,longbeak:300,bunny:350,boxbot:420,kitty:340,chick:300,alien:450,poppy:0,usflag:500,pirate:250,superhero:300,wizard:350,astronaut:400,tv:500};
+  const expected={black:60,ocean:150,jupiter:600,gold:300,ninja:650,car:800,dinosaur:300,bee:300,king:1500,baggy:600,kiera:300,teo:300,buff:400,steve:300,rainbow:300,popcorn:300,flowerpot:300,spiky:260,longneck:320,glider:350,fishbone:290,bigeyes:300,mouse:260,bear:330,longbeak:300,bunny:350,boxbot:420,kitty:340,chick:300,alien:450,poppy:0,usflag:500,pirate:250,superhero:300,wizard:350,astronaut:400,galaxy:500,snow:280,lava:380,axolotl:360,panda:320,robot:440,tv:500};
   const found={};
   for(const m of html.matchAll(/\{id:'([a-z]+)',kind:'(?:skin|hat)',name:'[^']*',price:(\d+),emoji:/g))found[m[1]]=Number(m[2]);
   assert.deepEqual(found,expected);

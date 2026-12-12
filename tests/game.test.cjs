@@ -330,6 +330,32 @@ test('Wacky Beak skin can be equipped and its transparent PNG decodes in gamepla
   await page.close();
 });
 
+test('December 2026 skins appear in the shop and the Galaxy skin equips from saved data', async () => {
+  const {page,errors}=await freshPage();
+  await page.getByRole('button',{name:'COIN SHOP'}).click();
+  for (const item of [
+    'Galaxy Frog','Snow Frog','Lava Frog','Axolotl Frog','Panda Frog','Robo Ribbit'
+  ]) await assertVisibleText(page,item);
+  for (const id of ['galaxy','snow','lava','axolotl','panda','robot']) {
+    const item=page.locator('[data-shop-item="'+id+'"]');
+    assert.equal(await item.count(),1,'shop should contain the '+id+' skin exactly once');
+    assert.equal(await item.isDisabled(),true,'new skins should not be purchasable without coins');
+  }
+  await page.evaluate(() => localStorage.setItem('frogJumperShop', JSON.stringify({
+    ownedSkins:['red','galaxy','snow','lava','axolotl','panda','robot'],
+    ownedHats:[],
+    equippedSkin:'galaxy',
+    equippedHat:'none'
+  })));
+  await page.reload({waitUntil:'load'});
+  const savedShop=await page.evaluate(()=>JSON.parse(localStorage.getItem('frogJumperShop')||'{}'));
+  assert.equal(savedShop.equippedSkin,'galaxy');
+  await page.getByRole('button',{name:'PLAY LEVEL ADVENTURE'}).click();
+  await assertHidden(page,'#overlay');
+  assert.deepEqual(errors,[]);
+  await page.close();
+});
+
 test('malformed saved shop data does not crash the game', async () => {
   const {page,errors}=await freshPage();
   await page.evaluate(() => localStorage.setItem('frogJumperShop','{ definitely not json'));
