@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-12 — Fix Robo Ribbit shop description: the antenna glows steadily, it does not blink, so the description now says "glowing antenna" (verified in the round-2 bug hunt). -->
 <!-- CHANGE LOG: 2026-12-12 — Turn ON maintenance mode at Teo's request: an early MAINTENANCE_MODE redirect at the top of <head> sends every visitor to the standalone maintenance.html page. To reopen the game, set MAINTENANCE_MODE to false or delete that script block. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix wallet display: on browsers without Web Locks, seed the shown coin balance from the authoritative IndexedDB record at startup. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix Robot Race: clamp the robot's jump-height estimate so its airtime math never produces NaN on tall jumps. -->
@@ -1088,7 +1089,7 @@
       {id:'lava',kind:'skin',name:'Lava Frog',price:380,emoji:'🌋',description:'A rocky frog with glowing lava cracks'},
       {id:'axolotl',kind:'skin',name:'Axolotl Frog',price:360,emoji:'💗',description:'A smiley pink frog with feathery gills'},
       {id:'panda',kind:'skin',name:'Panda Frog',price:320,emoji:'🐼',description:'A black-and-white panda frog'},
-      {id:'robot',kind:'skin',name:'Robo Ribbit',price:440,emoji:'🔩',description:'A clanky metal frog with a blinking antenna'},
+      {id:'robot',kind:'skin',name:'Robo Ribbit',price:440,emoji:'🔩',description:'A clanky metal frog with a glowing antenna'},
       {id:'tv',kind:'hat',name:'Tiny TV Hat',price:500,emoji:'📺',description:'A tiny television for your frog'}
     ];
     overlay.innerHTML=`<div class="overlay-card shop-card"><div class="big-frog" aria-hidden="true">🛍️</div><h2>FROGGY SHOP</h2><p class="wallet-line">🪙 <strong>${walletCoins.toLocaleString()}</strong> coins</p><div class="shop-grid">${items.map(item=>{
