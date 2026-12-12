@@ -13,6 +13,7 @@
 <!-- CHANGE LOG: 2026-11-25 — Scope coin saves to the run that earned them and track banked pickups individually. -->
 <!-- CHANGE LOG: 2026-12-12 — Add Galaxy, Snow, Lava, Axolotl, Panda, and Robo Ribbit frog skins to the shop and player renderer with vector-drawn artwork and saved shop unlock support. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
+<!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
 <!-- CHANGE LOG: 2026-11-25 — Require two distinct Math Mode answers, preserve quiz time across tab switches, and show the final answer. -->
 <!-- CHANGE LOG: 2026-11-23 — Add a BLACK FRIDAY 45% OFF banner at the top of the shop. -->
@@ -615,11 +616,16 @@
   let checkpoint = {x:40,y:479};
   let infiniteWorld = null;
   let particles = [];
-  // Seasonal snowfall for the 2026-12-12 Christmas update: a small fixed set
-  // of flakes drifts over the menu and gameplay. Positions advance in frame()
-  // via stepSnowfall(); drawSnowfall() paints them on top of each render.
-  const SNOWFLAKE_COUNT = 64;
+  // Seasonal snowfall for the 2026-12-12 Christmas update: a fixed set of
+  // chunky, bright flakes drifts over the menu and gameplay. Positions
+  // advance in frame() via stepSnowfall(); drawSnowfall() paints them on
+  // top of each render.
+  const SNOWFLAKE_COUNT = 120;
   let snowflakes = [];
+  // Santa's sleigh (Christmas update part 2): stepped in frame() via
+  // stepSantaSleigh() and painted by drawBackground(), so it crosses the
+  // upper sky behind the platforms and the frog every so often.
+  const santaSleigh = {active:false,x:-260,y:76,wait:4};
   const input = {left:false,right:false,jumpBuffer:0};
   const heldMovementKeys = new Map();
   const keyboardInput = {left:false,right:false};
@@ -1873,7 +1879,8 @@
     ctx.fillStyle=level.bottom;ctx.globalAlpha=.9;ctx.fillRect(0,565,W,35);ctx.globalAlpha=1;
     if(gameMode!=='boss'&&level.themeIndex===3){for(let i=0;i<18;i++){let x=i*64-(cameraX*.45%64);ctx.fillStyle=i%2?'#ffb64b':'#ffdc6a';ctx.beginPath();ctx.moveTo(x,565);ctx.lineTo(x+16,554+(i%3)*4);ctx.lineTo(x+35,565);ctx.closePath();ctx.fill();}}
     else if(gameMode!=='boss'&&level.themeIndex===1){ctx.strokeStyle='#b4fff2aa';ctx.lineWidth=2;for(let i=0;i<12;i++){const x=((i*97-cameraX*.42)%(W+40)+W+40)%(W+40)-20;ctx.beginPath();ctx.ellipse(x,583,17,3,0,0,Math.PI*2);ctx.stroke();}}
-
+    // Santa's sleigh crosses the upper sky, behind the platforms and frog.
+    if(typeof drawSantaSleigh==='function')drawSantaSleigh();
   }
   function drawPlatform(p){
     const x=p.x-cameraX,y=p.y;
@@ -2294,7 +2301,7 @@
   function drawParticles(){if(reduceMotion)return;for(const p of particles){ctx.globalAlpha=Math.max(0,p.life/p.maxLife);ctx.fillStyle=p.color;ctx.fillRect(p.x-cameraX,p.y,p.size,p.size);}ctx.globalAlpha=1;}
   function stepSnowfall(delta){
     if(reduceMotion)return;
-    if(!snowflakes.length){for(let i=0;i<SNOWFLAKE_COUNT;i++)snowflakes.push({x:(i*149.3)%W,y:(i*211.7)%H,r:1.1+(i%3)*.8,speed:13+(i%5)*6,sway:.6+(i%4)*.35,phase:i*1.93});}
+    if(!snowflakes.length){for(let i=0;i<SNOWFLAKE_COUNT;i++)snowflakes.push({x:(i*149.3)%W,y:(i*211.7)%H,r:1.9+(i%4)*.9,speed:21+(i%5)*8,sway:.6+(i%4)*.35,phase:i*1.93});}
     for(const f of snowflakes){
       f.y+=f.speed*delta;
       f.x+=Math.sin(elapsed*1.1+f.phase)*f.sway*22*delta;
@@ -2305,7 +2312,90 @@
   function drawSnowfall(){
     if(reduceMotion||!snowflakes.length)return;
     ctx.save();ctx.fillStyle='#ffffff';
-    for(const f of snowflakes){ctx.globalAlpha=.3+.4*Math.abs(Math.sin(f.phase+elapsed*.4));ctx.beginPath();ctx.arc(f.x,f.y,f.r,0,Math.PI*2);ctx.fill();}
+    for(const f of snowflakes){ctx.globalAlpha=.78+.22*Math.abs(Math.sin(f.phase+elapsed*.4));ctx.beginPath();ctx.arc(f.x,f.y,f.r,0,Math.PI*2);ctx.fill();}
+    ctx.restore();
+  }
+  function stepSantaSleigh(delta){
+    if(reduceMotion)return;
+    if(!santaSleigh.active){
+      santaSleigh.wait-=delta;
+      if(santaSleigh.wait<=0){santaSleigh.active=true;santaSleigh.x=-260;santaSleigh.y=62+Math.random()*48;}
+      return;
+    }
+    santaSleigh.x+=74*delta;
+    if(santaSleigh.x>W+280){santaSleigh.active=false;santaSleigh.wait=16+Math.random()*18;}
+  }
+  function drawSleighReindeer(dx,lead){
+    // galloping legs, swinging gently against the flight bob
+    const swing=Math.sin(elapsed*9+(lead?0:1.7))*4;
+    ctx.strokeStyle='#7a4e2c';ctx.lineWidth=3;ctx.lineCap='round';
+    ctx.beginPath();
+    ctx.moveTo(dx+9,6);ctx.lineTo(dx+17+swing,19);
+    ctx.moveTo(dx+3,7);ctx.lineTo(dx+6-swing,20);
+    ctx.moveTo(dx-9,6);ctx.lineTo(dx-16-swing,18);
+    ctx.moveTo(dx-4,7);ctx.lineTo(dx-9+swing,20);
+    ctx.stroke();
+    ctx.fillStyle='#96613a';ctx.beginPath();ctx.ellipse(dx,0,17,10,0,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.ellipse(dx-17,-5,5,3.4,-.5,0,Math.PI*2);ctx.fill();
+    // red harness strap with a gold bell
+    ctx.fillStyle='#c22f3d';ctx.fillRect(dx-2,-9,5,18);
+    ctx.fillStyle='#ffd23e';ctx.beginPath();ctx.arc(dx+.5,5,2.2,0,Math.PI*2);ctx.fill();
+    // head and snout, then branching antlers
+    ctx.fillStyle='#96613a';ctx.beginPath();ctx.ellipse(dx+15,-10,8.5,6,-.25,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.ellipse(dx+22,-7,5,3.6,-.2,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#d9c9a8';ctx.lineWidth=2.2;
+    ctx.beginPath();
+    ctx.moveTo(dx+12,-14);ctx.lineTo(dx+8,-25);ctx.moveTo(dx+10,-19);ctx.lineTo(dx+15,-23);
+    ctx.moveTo(dx+17,-15);ctx.lineTo(dx+19,-26);ctx.moveTo(dx+18,-20);ctx.lineTo(dx+13,-24);
+    ctx.stroke();
+    ctx.fillStyle='#2b1a10';ctx.beginPath();ctx.arc(dx+17,-11,1.6,0,Math.PI*2);ctx.fill();
+    if(lead){ // Rudolph leads the way
+      ctx.fillStyle='#e84040';ctx.beginPath();ctx.arc(dx+26,-6,3,0,Math.PI*2);ctx.fill();
+      ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(dx+25,-7,1,0,Math.PI*2);ctx.fill();
+    }else{
+      ctx.fillStyle='#2b1a10';ctx.beginPath();ctx.arc(dx+26,-6,2.2,0,Math.PI*2);ctx.fill();
+    }
+  }
+  function drawSantaSleigh(){
+    if(reduceMotion||!santaSleigh.active)return;
+    const bobY=Math.sin(elapsed*2)*3;
+    ctx.save();ctx.translate(santaSleigh.x,santaSleigh.y+bobY);
+    // harness lines linking the sleigh and the two reindeer
+    ctx.strokeStyle='#7a4e2c';ctx.lineWidth=2;ctx.beginPath();
+    ctx.moveTo(-38,-2);ctx.lineTo(16,-3);
+    ctx.moveTo(44,-3);ctx.lineTo(66,-3);
+    ctx.stroke();
+    // gold runner with a curled front, plus its struts
+    ctx.strokeStyle='#e8b64c';ctx.lineWidth=3.4;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(-104,26);ctx.lineTo(-36,26);ctx.quadraticCurveTo(-24,26,-26,13);ctx.stroke();
+    ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(-88,24);ctx.lineTo(-86,15);ctx.moveTo(-50,24);ctx.lineTo(-49,15);ctx.stroke();
+    // toy sack peeking out behind Santa, with a gold gift corner
+    ctx.fillStyle='#3f7d4e';ctx.beginPath();ctx.ellipse(-93,-12,10,13,.25,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#ffd23e';ctx.fillRect(-99,-24,5,7);
+    ctx.fillStyle='#2e5c39';ctx.beginPath();ctx.ellipse(-90,-25,3.6,2.6,0,0,Math.PI*2);ctx.fill();
+    // Santa: torso with belt, then his waving arm
+    roundedRect(-84,-27,27,29,10,'#d8404f','#9c2733');
+    ctx.fillStyle='#2b2b30';ctx.fillRect(-84,-9,27,4.6);
+    ctx.fillStyle='#ffd23e';ctx.fillRect(-72,-9,5,4.6);
+    const wave=Math.sin(elapsed*3.2)*4;
+    ctx.strokeStyle='#d8404f';ctx.lineWidth=5.4;ctx.lineCap='round';
+    ctx.beginPath();ctx.moveTo(-60,-21);ctx.lineTo(-51,-33+wave);ctx.stroke();
+    ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(-51,-33+wave,3.4,0,Math.PI*2);ctx.fill();
+    // head, beard, eyes and nose, then the floppy hat (same style as the frog's)
+    ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(-70,-35,9,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#ffffff';ctx.beginPath();ctx.ellipse(-70,-29.5,8,5.6,0,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#f2c49b';ctx.beginPath();ctx.arc(-70,-34,2,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#2b1a10';ctx.beginPath();ctx.arc(-73,-37,1.3,0,Math.PI*2);ctx.arc(-67,-37,1.3,0,Math.PI*2);ctx.fill();
+    ctx.beginPath();ctx.moveTo(-78,-41);ctx.lineTo(-62,-41);ctx.lineTo(-58,-51);ctx.closePath();ctx.fillStyle='#d8404f';ctx.fill();
+    roundedRect(-79,-43,18,5,2.5,'#ffffff','#c9d6dd');
+    ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(-58,-51,3.4,0,Math.PI*2);ctx.fill();
+    // sleigh tub with gold trim and a curled front lip
+    roundedRect(-100,-3,64,21,9,'#c22f3d','#8e1f2c');
+    ctx.strokeStyle='#ffd23e';ctx.lineWidth=2.4;ctx.beginPath();ctx.moveTo(-97,0);ctx.lineTo(-40,0);ctx.stroke();
+    ctx.fillStyle='#c22f3d';ctx.beginPath();ctx.ellipse(-37,-6,6.5,5,0,0,Math.PI*2);ctx.fill();
+    ctx.strokeStyle='#8e1f2c';ctx.lineWidth=1.6;ctx.stroke();
+    drawSleighReindeer(28,false);
+    drawSleighReindeer(76,true);
     ctx.restore();
   }
   function render(){
@@ -2402,6 +2492,7 @@
     if(!lastTime)lastTime=now;
     const delta=Math.min(FIXED_DT*16,Math.max(0,(now-lastTime)/1000));lastTime=now;
     if((state==='playing'||state==='menu')&&typeof stepSnowfall==='function')stepSnowfall(delta);
+    if((state==='playing'||state==='menu')&&typeof stepSantaSleigh==='function')stepSantaSleigh(delta);
     if((state==='playing'||state==='menu')&&achievementNoticeTime>0)achievementNoticeTime=Math.max(0,achievementNoticeTime-delta);
     if(state==='playing'){
       accumulator+=delta;
