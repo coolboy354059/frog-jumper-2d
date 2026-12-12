@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-12 — Turn OFF maintenance mode at Teo's request: MAINTENANCE_MODE set to false, the game is open again (the redirect block stays in place for next time). -->
 <!-- CHANGE LOG: 2026-12-12 — Fix Robo Ribbit shop description: the antenna glows steadily, it does not blink, so the description now says "glowing antenna" (verified in the round-2 bug hunt). -->
 <!-- CHANGE LOG: 2026-12-12 — Turn ON maintenance mode at Teo's request: an early MAINTENANCE_MODE redirect at the top of <head> sends every visitor to the standalone maintenance.html page. To reopen the game, set MAINTENANCE_MODE to false or delete that script block. -->
 <!-- CHANGE LOG: 2026-12-05 — Fix wallet display: on browsers without Web Locks, seed the shown coin balance from the authoritative IndexedDB record at startup. -->
@@ -66,7 +67,7 @@
 <meta charset="utf-8">
 <!-- MAINTENANCE MODE (2026-12-12): While MAINTENANCE_MODE is true, every visitor is sent to maintenance.html instead of loading the game. To turn maintenance off, set MAINTENANCE_MODE to false or delete this script block. -->
 <script>
-  const MAINTENANCE_MODE = true;
+  const MAINTENANCE_MODE = false;
   if (MAINTENANCE_MODE) window.location.replace('maintenance.html');
 </script>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
