@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR now draws the frog with the player's own equipped skin and hat (reuses the main drawPlayer with a temporary player/camera swap) instead of always the red starter frog. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a LEVEL CREATOR mode: build levels on a 24x15 block grid (normal, bounce, coin, spike, goal, trigger and door blocks), play them with the frog, and save/load named levels in localStorage (frogJumperCreatorLevels). Trigger blocks carry a tiny Blockly-style snap-block program (WHEN the frog lands -> DO bounce / spawn coin / open door / play sound / +10 points), saved with the level. Note: the real Google Blockly library was not embedded because the game is a self-contained offline single file; a small snap-block system with the same WHEN -> DO idea is built in instead. The creator is fully self-contained (own states, loop and physics) so existing modes are untouched. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
 <!-- CHANGE LOG: 2026-11-25 — Require two distinct Math Mode answers, preserve quiz time across tab switches, and show the final answer. -->
@@ -1160,20 +1161,16 @@
     ctx.restore();
   }
   function drawCreatorFrog(f, alpha){
-    if(f.invulnerable>0 && Math.floor(f.blink)%2===0) return;
+    // Draw with the player's OWN equipped skin + hat: reuse the main game's
+    // drawPlayer() by temporarily swapping in the creator frog (same trick as
+    // the multiplayer cosmetics preview). cameraX is zeroed because the
+    // creator canvas shows the whole level with no camera scroll.
+    const prevPlayer = player, prevCameraX = cameraX;
+    player = f; cameraX = 0;
     ctx.save(); ctx.globalAlpha = alpha;
-    ctx.translate(Math.round(f.x)+f.w/2, Math.round(f.y)+f.h/2);
-    ctx.scale(f.face||1, 1); ctx.translate(-f.w/2, -f.h/2);
-    // Red frog (like Froggy, the red starter frog): round body, cream belly, big eyes.
-    ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.ellipse(18,23,16,12,0,0,Math.PI*2); ctx.fill();
-    ctx.fillStyle = '#ffe9c9'; ctx.beginPath(); ctx.ellipse(18,27,9,7,0,0,Math.PI*2); ctx.fill();
-    for(const ex of [9,27]){
-      ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.arc(ex,9,6,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex,8,4.4,0,Math.PI*2); ctx.fill();
-      ctx.fillStyle = '#203c2a'; ctx.beginPath(); ctx.arc(ex+1,8,2.2,0,Math.PI*2); ctx.fill();
-    }
-    ctx.strokeStyle = '#7c1d1d'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.arc(18,22,7,0.25,Math.PI-0.25); ctx.stroke();
+    drawPlayer();
     ctx.restore();
+    player = prevPlayer; cameraX = prevCameraX;
   }
 
   // ----- editor input (pointer painting) -----
