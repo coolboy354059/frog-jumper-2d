@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — Add a LEVEL CREATOR mode: build levels on a 24x15 block grid (normal, bounce, coin, spike, goal, trigger and door blocks), play them with the frog, and save/load named levels in localStorage (frogJumperCreatorLevels). Trigger blocks carry a tiny Blockly-style snap-block program (WHEN the frog lands -> DO bounce / spawn coin / open door / play sound / +10 points), saved with the level. Note: the real Google Blockly library was not embedded because the game is a self-contained offline single file; a small snap-block system with the same WHEN -> DO idea is built in instead. The creator is fully self-contained (own states, loop and physics) so existing modes are untouched. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
 <!-- CHANGE LOG: 2026-11-25 — Require two distinct Math Mode answers, preserve quiz time across tab switches, and show the final answer. -->
 <!-- CHANGE LOG: 2026-11-23 — Add a BLACK FRIDAY 45% OFF banner at the top of the shop. -->
@@ -770,6 +771,659 @@
     document.getElementById('christmas-song-back').addEventListener('click',()=>{const v=document.getElementById('christmas-song-video');if(v)v.pause();showOverlay('menu');});
     activateOverlayDialog(document.getElementById('christmas-song-back'));
   }
+  // ===== LEVEL CREATOR (2026-12-13) =====
+  // Self-contained build-and-play mode: its own states ('creatorEdit',
+  // 'creatorPlay', 'creatorDialog', 'creatorWin', 'creatorOver'), its own
+  // animation loop and its own tiny physics, so the normal modes, their
+  // update()/render() and their save data are never touched. Levels are a
+  // 24x15 grid of block codes, saved by name in localStorage under
+  // 'frogJumperCreatorLevels' as {g:<grid string>, p:<trigger programs>}.
+  // Trigger blocks carry a tiny Blockly-style snap-block program:
+  // WHEN the frog lands on the trigger -> DO a list of action chips
+  // (bounce / spawn coin / open door / play sound / +10 points).
+  const CREATOR_COLS = 24, CREATOR_ROWS = 15, CREATOR_CELL = 40;
+  const CREATOR_STORE_KEY = 'frogJumperCreatorLevels';
+  // Block codes: 0 empty, 1 normal, 2 bounce, 3 coin, 4 spike, 5 goal, 6 trigger, 7 door.
+  const CREATOR_ACTIONS = {
+    bounce:{label:'🚀 BOUNCE'},
+    coin:{label:'🪙 COIN'},
+    door:{label:'🚪 OPEN DOOR'},
+    sound:{label:'🔊 SOUND'},
+    points:{label:'⭐ +10 POINTS'}
+  };
+  const CREATOR_TOOLS = [
+    [1,'🧱 BLOCK'],[2,'🟪 BOUNCE'],[3,'🪙 COIN'],[4,'🌵 SPIKE'],[5,'🏁 GOAL'],
+    [6,'⚡ TRIGGER'],[7,'🚪 DOOR'],['program','🧩 PROGRAM'],[0,'🧽 ERASE']
+  ];
+  const CREATOR_EXAMPLE_ROWS = [
+    '000000000000000000000000','000000000000000000000000','000000000000000000000000',
+    '000000000000000000000000','000000000000000000000000','000000000000000000000000',
+    '000000000000000000000000','000000000000000000000000','0000000030000000000003500',
+    '000000001100000000001110','000030000000000000000000','000111000000000000000000',
+    '000000000000000000000000','000000300000000440607020','111111111111211111111111'
+  ];
+  const CREATOR_EXAMPLE_PROGRAMS = {'13,18':['coin','sound','door']};
+
+  let creatorGrid = null;          // editor grid: [row][col] of block codes
+  let creatorPrograms = {};        // editor trigger programs: 'row,col' -> [actionIds]
+  let creatorCurrentName = 'Example Level';
+  let creatorTool = 1;
+  let creatorRaf = 0, creatorLastTime = 0;
+  let creatorPainting = false;
+  let creatorProgramKey = null;    // 'row,col' currently open in the program panel
+  // Play session (works on copies so door removal / coin pickup never edits the built level):
+  let creatorPlayGrid = null, creatorPlayPrograms = {}, creatorFrog = null;
+  let creatorCollected = new Set(), creatorDynCoins = [];
+  let creatorLives = 3, creatorCoinCount = 0, creatorScore = 0;
+  let creatorTriggerCool = {}, creatorHudCache = '';
+  const creatorTouch = {left:false,right:false};
+  let creatorAudio = null;
+
+  function creatorBlankGrid(withGround){
+    const grid = Array.from({length:CREATOR_ROWS},()=>Array(CREATOR_COLS).fill(0));
+    if(withGround) for(let c=0;c<CREATOR_COLS;c++) grid[CREATOR_ROWS-1][c]=1;
+    return grid;
+  }
+  function creatorGridFromRows(rows){
+    const grid = creatorBlankGrid(false);
+    for(let r=0;r<CREATOR_ROWS;r++){
+      const row = String(rows&&rows[r]||'');
+      for(let c=0;c<CREATOR_COLS;c++){ const v=parseInt(row[c]||'0',10); grid[r][c]=Number.isFinite(v)?Math.min(7,Math.max(0,v)):0; }
+    }
+    return grid;
+  }
+  function creatorGridToString(grid){
+    return grid.map(row=>row.join('')).join('\n');
+  }
+  function creatorGridFromString(text){
+    return creatorGridFromRows(String(text||'').split('\n'));
+  }
+  function creatorCopyPrograms(source){
+    const out = {};
+    for(const key of Object.keys(source||{})){
+      if(Array.isArray(source[key])) out[key]=source[key].filter(a=>CREATOR_ACTIONS[a]).slice(0,6);
+    }
+    return out;
+  }
+  function creatorLoadStore(){
+    try{ const raw=localStorage.getItem(CREATOR_STORE_KEY); const data=raw?JSON.parse(raw):{}; return data&&typeof data==='object'?data:{}; }
+    catch(_){ return {}; }
+  }
+  function creatorSaveStore(store){
+    try{ localStorage.setItem(CREATOR_STORE_KEY,JSON.stringify(store)); return true; }
+    catch(_){ return false; }
+  }
+  function creatorLoadExample(){
+    creatorGrid = creatorGridFromRows(CREATOR_EXAMPLE_ROWS);
+    creatorPrograms = creatorCopyPrograms(CREATOR_EXAMPLE_PROGRAMS);
+    creatorCurrentName = 'Example Level';
+    creatorProgramKey = null;
+  }
+  function creatorSpawn(){
+    return {x:CREATOR_CELL+2, y:(CREATOR_ROWS-1)*CREATOR_CELL-PLAYER_H};
+  }
+  function creatorHasGoal(grid){
+    return grid.some(row=>row.includes(5));
+  }
+  function creatorActive(){
+    return state==='creatorEdit'||state==='creatorPlay'||state==='creatorDialog'||state==='creatorWin'||state==='creatorOver';
+  }
+  function ensureCreatorLoop(){
+    if(!creatorRaf) creatorRaf = requestAnimationFrame(creatorFrame);
+  }
+  function creatorFrame(now){
+    creatorRaf = 0;
+    if(!creatorActive()) return;
+    if(!creatorLastTime) creatorLastTime = now;
+    const dt = Math.min(0.033, Math.max(0,(now-creatorLastTime)/1000)); creatorLastTime = now;
+    if(state==='creatorPlay') stepCreatorPlay(dt);
+    drawCreator(now/1000);
+    creatorRaf = requestAnimationFrame(creatorFrame);
+  }
+
+  // ----- small WebAudio bleeps (no audio assets needed) -----
+  function creatorTone(freq,dur,type,delay,slideTo){
+    try{
+      creatorAudio = creatorAudio || new (window.AudioContext||window.webkitAudioContext)();
+      if(creatorAudio.state==='suspended') creatorAudio.resume();
+      const t = creatorAudio.currentTime + (delay||0);
+      const osc = creatorAudio.createOscillator(), gain = creatorAudio.createGain();
+      osc.type = type||'sine'; osc.frequency.setValueAtTime(freq,t);
+      if(slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo,t+dur);
+      gain.gain.setValueAtTime(0.12,t); gain.gain.exponentialRampToValueAtTime(0.001,t+dur);
+      osc.connect(gain); gain.connect(creatorAudio.destination);
+      osc.start(t); osc.stop(t+dur+0.02);
+    }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
+  }
+  function creatorSound(name){
+    if(name==='coin'){ creatorTone(950,0.07,'sine',0); creatorTone(1420,0.12,'sine',0.07); }
+    else if(name==='bounce'){ creatorTone(280,0.18,'square',0,720); }
+    else if(name==='melody'){ [523,659,784,1046].forEach((f,i)=>creatorTone(f,0.14,'triangle',i*0.09)); }
+    else if(name==='hurt'){ creatorTone(220,0.2,'sawtooth',0,110); }
+  }
+
+  // ----- editor / mode switching -----
+  function showCreator(){
+    if(!creatorGrid) creatorLoadExample();
+    state = 'creatorEdit'; hideOverlay();
+    creatorProgramKey = null;
+    creatorShowBars('edit');
+    creatorSetStatus(creatorHasGoal(creatorGrid) ? 'Tap a cell to place blocks. Hit PLAY to try your level!' : 'Tap a cell to place blocks. Add a 🏁 GOAL so players can win!');
+    ensureCreatorLoop();
+    canvas.focus({preventScroll:true});
+  }
+  function backToCreatorEditor(){
+    state = 'creatorEdit'; hideOverlay();
+    creatorShowBars('edit');
+    creatorSetStatus('Keep building! Tap a cell to place blocks.');
+    ensureCreatorLoop();
+    canvas.focus({preventScroll:true});
+  }
+  function exitCreatorToMenu(){
+    creatorShowBars('none');
+    returnToMenu();
+  }
+  function creatorShowBars(mode){
+    creatorBar.style.display = mode==='edit' ? 'flex' : 'none';
+    creatorPlayBar.style.display = mode==='play' ? 'flex' : 'none';
+    creatorTouchBar.style.display = mode==='play' ? 'flex' : 'none';
+    if(mode!=='edit') creatorProgramPanel.style.display = 'none';
+  }
+  function creatorSetStatus(text){
+    if(creatorStatus) creatorStatus.textContent = text;
+  }
+
+  // ----- play session -----
+  function startCreatorPlay(){
+    creatorPlayGrid = creatorGrid.map(row=>row.slice());
+    creatorPlayPrograms = creatorCopyPrograms(creatorPrograms);
+    creatorCollected = new Set(); creatorDynCoins = [];
+    creatorLives = 3; creatorCoinCount = 0; creatorScore = 0;
+    creatorTriggerCool = {}; creatorHudCache = '';
+    const spawn = creatorSpawn();
+    creatorFrog = makePlayer(spawn.x, spawn.y);
+    state = 'creatorPlay'; hideOverlay();
+    creatorShowBars('play');
+    creatorUpdateHud(true);
+    ensureCreatorLoop();
+    canvas.focus({preventScroll:true});
+  }
+  function creatorUpdateHud(force){
+    const text = '❤️ ' + creatorLives + '   🪙 ' + creatorCoinCount + '   ⭐ ' + creatorScore +
+      (creatorHasGoal(creatorPlayGrid||creatorGrid) ? '' : '   (no 🏁 goal — just hop around!)');
+    if(force || text!==creatorHudCache){ creatorHudCache = text; if(creatorHud) creatorHud.textContent = text; }
+  }
+  function creatorIsSolid(code){ return code===1||code===2||code===6||code===7; }
+  function creatorCellAt(col,row){
+    if(col<0||col>=CREATOR_COLS) return 1;          // side walls
+    if(row<0||row>=CREATOR_ROWS) return 0;          // open sky / pit
+    return creatorPlayGrid[row][col];
+  }
+  function stepCreatorPlay(dt){
+    const f = creatorFrog; if(!f) return;
+    f.jumpBuffer = Math.max(0,f.jumpBuffer-dt);
+    f.invulnerable = Math.max(0,f.invulnerable-dt);
+    f.blink += dt*12;
+    for(const key of Object.keys(creatorTriggerCool)) creatorTriggerCool[key]=Math.max(0,creatorTriggerCool[key]-dt);
+    const axis = ((input.right||creatorTouch.right)?1:0) - ((input.left||creatorTouch.left)?1:0);
+    f.vx = axis*292;
+    if(axis) f.face = axis;
+    // Horizontal move + resolve.
+    f.x += f.vx*dt;
+    if(f.vx!==0){
+      const r0=Math.floor(f.y/CREATOR_CELL), r1=Math.floor((f.y+f.h-1)/CREATOR_CELL);
+      const c0=Math.floor(f.x/CREATOR_CELL), c1=Math.floor((f.x+f.w-1)/CREATOR_CELL);
+      for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){
+        if(!creatorIsSolid(creatorCellAt(c,r))) continue;
+        if(f.vx>0) f.x = Math.min(f.x, c*CREATOR_CELL - f.w);
+        else f.x = Math.max(f.x, (c+1)*CREATOR_CELL);
+      }
+    }
+    f.x = Math.max(0, Math.min(W-f.w, f.x));
+    // Vertical move + resolve.
+    const prevBottom = f.y + f.h;
+    f.vy = Math.min(900, f.vy + 1580*dt);
+    f.y += f.vy*dt;
+    const wasGround = f.onGround;
+    f.onGround = false;
+    let supportCode = 0, supportKey = null;
+    {
+      const r0=Math.floor(f.y/CREATOR_CELL), r1=Math.floor((f.y+f.h-1)/CREATOR_CELL);
+      const c0=Math.floor(f.x/CREATOR_CELL), c1=Math.floor((f.x+f.w-1)/CREATOR_CELL);
+      for(let r=r0;r<=r1;r++) for(let c=c0;c<=c1;c++){
+        const code = creatorCellAt(c,r);
+        if(!creatorIsSolid(code)) continue;
+        if(f.vy>=0 && prevBottom <= r*CREATOR_CELL + 12){
+          if(code===2){ // BOUNCE block: launch!
+            f.y = r*CREATOR_CELL - f.h; f.vy = -980; f.onGround = false; supportCode = 0; supportKey = null;
+            creatorSound('bounce');
+            r = CREATOR_ROWS; break;
+          }
+          f.y = r*CREATOR_CELL - f.h; f.vy = 0; f.onGround = true; supportCode = code; supportKey = r+','+c;
+        } else if(f.vy<0){
+          f.y = (r+1)*CREATOR_CELL; f.vy = 0;
+        }
+      }
+    }
+    if(f.onGround) f.coyote = 0.105; else f.coyote = Math.max(0,f.coyote-dt);
+    if(f.jumpBuffer>0 && (f.onGround || f.coyote>0)){
+      f.vy = -655; f.onGround = false; f.coyote = 0; f.jumpBuffer = 0; f.y -= 1;
+    }
+    // Standing on a trigger block runs its snap-block program.
+    if(f.onGround && supportCode===6 && supportKey) creatorActivateTrigger(supportKey);
+    // Coins placed in the grid.
+    const cx = f.x + f.w/2, cy = f.y + f.h/2;
+    for(let r=0;r<CREATOR_ROWS;r++) for(let c=0;c<CREATOR_COLS;c++){
+      if(creatorPlayGrid[r][c]!==3) continue;
+      const key = r+','+c;
+      if(creatorCollected.has(key)) continue;
+      const dx = cx-(c*CREATOR_CELL+20), dy = cy-(r*CREATOR_CELL+20);
+      if(dx*dx+dy*dy < 32*32){ creatorCollected.add(key); creatorCoinCount++; creatorSound('coin'); creatorUpdateHud(); }
+    }
+    // Coins spawned by trigger programs.
+    for(const coin of creatorDynCoins){
+      if(coin.taken) continue;
+      const dx = cx-coin.x, dy = cy-coin.y;
+      if(dx*dx+dy*dy < 32*32){ coin.taken = true; creatorCoinCount++; creatorSound('coin'); creatorUpdateHud(); }
+    }
+    // Spikes and goal.
+    const fc0=Math.floor(f.x/CREATOR_CELL), fc1=Math.floor((f.x+f.w-1)/CREATOR_CELL);
+    const fr0=Math.floor(f.y/CREATOR_CELL), fr1=Math.floor((f.y+f.h-1)/CREATOR_CELL);
+    for(let r=fr0;r<=fr1;r++) for(let c=fc0;c<=fc1;c++){
+      if(c<0||c>=CREATOR_COLS||r<0||r>=CREATOR_ROWS) continue;
+      const code = creatorPlayGrid[r][c];
+      if(code===5){
+        if(f.x+f.w-6>c*CREATOR_CELL && f.x+6<(c+1)*CREATOR_CELL && f.y+f.h-4>r*CREATOR_CELL && f.y+4<(r+1)*CREATOR_CELL){ creatorWinLevel(); return; }
+      } else if(code===4 && f.invulnerable<=0){
+        const sx=c*CREATOR_CELL+7, sy=r*CREATOR_CELL+18, sw=26, sh=22;
+        if(f.x+f.w-5>sx && f.x+5<sx+sw && f.y+f.h-3>sy && f.y+3<sy+sh){ creatorHurt(); return; }
+      }
+    }
+    // Fell into a pit: back to the start, no life lost.
+    if(f.y > H+60){
+      const spawn = creatorSpawn();
+      f.x = spawn.x; f.y = spawn.y; f.vx = 0; f.vy = 0;
+    }
+    void wasGround;
+  }
+  function creatorActivateTrigger(key){
+    if(creatorTriggerCool[key]>0) return;
+    creatorTriggerCool[key] = 1.2;
+    const program = creatorPlayPrograms[key] || [];
+    const [row,col] = key.split(',').map(Number);
+    for(const action of program){
+      if(action==='bounce'){ creatorFrog.vy = -980; creatorFrog.onGround = false; creatorSound('bounce'); }
+      else if(action==='coin'){ creatorDynCoins.push({x:col*CREATOR_CELL+20, y:row*CREATOR_CELL-26, taken:false, phase:Math.random()*6}); }
+      else if(action==='door'){
+        let opened = false;
+        for(let r=0;r<CREATOR_ROWS;r++) for(let c=0;c<CREATOR_COLS;c++) if(creatorPlayGrid[r][c]===7){ creatorPlayGrid[r][c]=0; opened = true; }
+        if(opened) creatorSound('melody');
+      }
+      else if(action==='sound'){ creatorSound('melody'); }
+      else if(action==='points'){ creatorScore += 10; creatorUpdateHud(); }
+    }
+  }
+  function creatorHurt(){
+    creatorLives--; creatorSound('hurt'); creatorUpdateHud();
+    if(creatorLives<=0){ creatorShowEndOverlay(false); return; }
+    const spawn = creatorSpawn();
+    creatorFrog.x = spawn.x; creatorFrog.y = spawn.y;
+    creatorFrog.vx = 0; creatorFrog.vy = 0; creatorFrog.invulnerable = 1.4;
+  }
+  function creatorWinLevel(){ creatorSound('melody'); creatorShowEndOverlay(true); }
+  function creatorShowEndOverlay(wonLevel){
+    state = wonLevel ? 'creatorWin' : 'creatorOver'; syncPauseControl();
+    overlay.hidden = false;
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">' + (wonLevel?'🏆':'💫') + '</div><h2>' +
+      (wonLevel?'YOU BEAT YOUR LEVEL!':'OUT OF LIVES!') + '</h2><p>' +
+      (wonLevel ? 'You collected ' + creatorCoinCount + ' coins and scored ' + creatorScore + ' points. Great building!' : 'The spikes got you three times. Every builder gets another try!') +
+      '</p><div class="button-row"><button type="button" class="action primary" id="creator-again">PLAY AGAIN</button><button type="button" class="action secondary" id="creator-edit">KEEP EDITING</button><button type="button" class="action ghost" id="creator-menu">BACK TO MENU</button></div></div>';
+    document.getElementById('creator-again').addEventListener('click',()=>startCreatorPlay());
+    document.getElementById('creator-edit').addEventListener('click',()=>backToCreatorEditor());
+    document.getElementById('creator-menu').addEventListener('click',()=>exitCreatorToMenu());
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-again'));
+  }
+
+  // ----- drawing -----
+  function drawCreator(time){
+    const grid = (state==='creatorPlay'||state==='creatorWin'||state==='creatorOver') && creatorPlayGrid ? creatorPlayGrid : creatorGrid;
+    if(!grid) return;
+    const g = ctx.createLinearGradient(0,0,0,H);
+    g.addColorStop(0,'#7ed6ff'); g.addColorStop(1,'#dff8ff');
+    ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#ffffffa8';
+    for(let i=0;i<5;i++){ const x=(i*230+40)%(W+120)-60, y=42+(i%3)*44; roundedRect(x,y,78,24,12,ctx.fillStyle); }
+    ctx.fillStyle = '#8fd07a';
+    for(let i=-1;i<6;i++){ ctx.beginPath(); ctx.ellipse(i*210+90,612,150,64,0,Math.PI,Math.PI*2); ctx.fill(); }
+    for(let r=0;r<CREATOR_ROWS;r++) for(let c=0;c<CREATOR_COLS;c++){
+      const code = grid[r][c];
+      if(code) drawCreatorBlock(code, c*CREATOR_CELL, r*CREATOR_CELL, time);
+      else if(state==='creatorEdit'){ ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(c*CREATOR_CELL+1, r*CREATOR_CELL+1, CREATOR_CELL-2, CREATOR_CELL-2); }
+    }
+    if(state==='creatorEdit'){
+      ctx.strokeStyle = 'rgba(10,50,70,0.18)'; ctx.lineWidth = 1; ctx.beginPath();
+      for(let c=0;c<=CREATOR_COLS;c++){ ctx.moveTo(c*CREATOR_CELL+0.5,0); ctx.lineTo(c*CREATOR_CELL+0.5,H); }
+      for(let r=0;r<=CREATOR_ROWS;r++){ ctx.moveTo(0,r*CREATOR_CELL+0.5); ctx.lineTo(W,r*CREATOR_CELL+0.5); }
+      ctx.stroke();
+      if(creatorProgramKey){
+        const [pr,pc] = creatorProgramKey.split(',').map(Number);
+        ctx.strokeStyle = '#ffd23e'; ctx.lineWidth = 4;
+        ctx.strokeRect(pc*CREATOR_CELL+2, pr*CREATOR_CELL+2, CREATOR_CELL-4, CREATOR_CELL-4);
+      }
+      const spawn = creatorSpawn();
+      drawCreatorFrog({x:spawn.x, y:spawn.y, w:PLAYER_W, h:PLAYER_H, face:1, invulnerable:0, blink:0}, 0.85);
+      ctx.fillStyle = '#0b3548'; ctx.font = '900 11px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('START', spawn.x+PLAYER_W/2, spawn.y-6);
+    }
+    if(state==='creatorPlay'||state==='creatorWin'||state==='creatorOver'){
+      for(const coin of creatorDynCoins){ if(!coin.taken) drawCreatorCoin(coin.x, coin.y + Math.sin(time*3+coin.phase)*3); }
+      if(creatorFrog) drawCreatorFrog(creatorFrog, 1);
+    }
+  }
+  function drawCreatorBlock(code,x,y,time){
+    if(code===1){ // normal block: earthy body, grassy top (like the game's platforms)
+      roundedRect(x+1,y+1,38,38,6,'#8a5a2b');
+      roundedRect(x+1,y+1,38,12,6,'#58b368');
+      ctx.fillStyle = '#00000022'; ctx.fillRect(x+9,y+24,7,3); ctx.fillRect(x+25,y+30,7,3);
+    } else if(code===2){ // bounce block
+      roundedRect(x+1,y+1,38,38,8,'#8b5cf6');
+      roundedRect(x+1,y+1,38,12,6,'#c4b5fd');
+      ctx.fillStyle = '#fff'; ctx.font = '900 20px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('⬆', x+20, y+33);
+    } else if(code===3){ // coin block (a collectible coin)
+      if(state==='creatorPlay' && creatorCollected.has(Math.floor(y/CREATOR_CELL)+','+Math.floor(x/CREATOR_CELL))) return;
+      drawCreatorCoin(x+20, y+20 + (state==='creatorPlay' ? Math.sin(time*3 + x*0.05)*3 : 0));
+    } else if(code===4){ // spikes
+      ctx.fillStyle = '#5b6b78';
+      for(let i=0;i<3;i++){ const sx=x+3+i*12; ctx.beginPath(); ctx.moveTo(sx,y+39); ctx.lineTo(sx+6,y+8); ctx.lineTo(sx+12,y+39); ctx.closePath(); ctx.fill(); }
+      ctx.fillStyle = '#39434c'; ctx.fillRect(x+1,y+36,38,4);
+    } else if(code===5){ // goal: flag on a pole
+      ctx.fillStyle = '#39434c'; ctx.fillRect(x+8,y+4,4,36);
+      ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.moveTo(x+12,y+5); ctx.lineTo(x+36,y+13); ctx.lineTo(x+12,y+21); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffd23e'; ctx.beginPath(); ctx.arc(x+10,y+4,4,0,Math.PI*2); ctx.fill();
+    } else if(code===6){ // trigger pressure plate
+      roundedRect(x+1,y+16,38,23,7,'#f59e0b');
+      roundedRect(x+1,y+16,38,9,6,'#fcd34d');
+      ctx.fillStyle = '#7c4a03'; ctx.font = '900 15px system-ui'; ctx.textAlign = 'center';
+      ctx.fillText('⚡', x+20, y+35);
+    } else if(code===7){ // door block
+      roundedRect(x+1,y+1,38,38,5,'#0e7490');
+      roundedRect(x+5,y+5,30,30,4,'#22a7c6');
+      ctx.fillStyle = '#ffd23e'; ctx.beginPath(); ctx.arc(x+29,y+21,3,0,Math.PI*2); ctx.fill();
+    }
+  }
+  function drawCreatorCoin(x,y){
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle = '#b77613'; ctx.beginPath(); ctx.ellipse(1,2,11,14,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffd23e'; ctx.beginPath(); ctx.ellipse(0,0,10,13,0,0,Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#fff6ad'; ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(0,0,5.5,9,0,0,Math.PI*2); ctx.stroke();
+    ctx.restore();
+  }
+  function drawCreatorFrog(f, alpha){
+    if(f.invulnerable>0 && Math.floor(f.blink)%2===0) return;
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.translate(Math.round(f.x)+f.w/2, Math.round(f.y)+f.h/2);
+    ctx.scale(f.face||1, 1); ctx.translate(-f.w/2, -f.h/2);
+    // Red frog (like Froggy, the red starter frog): round body, cream belly, big eyes.
+    ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.ellipse(18,23,16,12,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = '#ffe9c9'; ctx.beginPath(); ctx.ellipse(18,27,9,7,0,0,Math.PI*2); ctx.fill();
+    for(const ex of [9,27]){
+      ctx.fillStyle = '#e23b3b'; ctx.beginPath(); ctx.arc(ex,9,6,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex,8,4.4,0,Math.PI*2); ctx.fill();
+      ctx.fillStyle = '#203c2a'; ctx.beginPath(); ctx.arc(ex+1,8,2.2,0,Math.PI*2); ctx.fill();
+    }
+    ctx.strokeStyle = '#7c1d1d'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.arc(18,22,7,0.25,Math.PI-0.25); ctx.stroke();
+    ctx.restore();
+  }
+
+  // ----- editor input (pointer painting) -----
+  function creatorCellFromEvent(e){
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX-rect.left)/rect.width*W, y = (e.clientY-rect.top)/rect.height*H;
+    return {col:Math.min(CREATOR_COLS-1,Math.max(0,Math.floor(x/CREATOR_CELL))), row:Math.min(CREATOR_ROWS-1,Math.max(0,Math.floor(y/CREATOR_CELL)))};
+  }
+  function creatorSetCell(col,row,code){
+    const key = row+','+col;
+    if(creatorGrid[row][col]===6 && code!==6) delete creatorPrograms[key];
+    creatorGrid[row][col] = code;
+    if(code===6 && !creatorPrograms[key]) creatorPrograms[key] = ['bounce'];
+  }
+  function creatorPaint(e){
+    if(state!=='creatorEdit') return;
+    const {col,row} = creatorCellFromEvent(e);
+    const key = row+','+col;
+    if(e.buttons & 2){ creatorSetCell(col,row,0); return; }
+    if(creatorTool==='program'){
+      if(creatorGrid[row][col]===6) creatorOpenProgramPanel(key);
+      else creatorSetStatus('Pick an ⚡ TRIGGER block to program it.');
+      return;
+    }
+    if(creatorTool===6 && creatorGrid[row][col]===6){ creatorOpenProgramPanel(key); return; }
+    creatorSetCell(col,row,creatorTool);
+  }
+  canvas.addEventListener('pointerdown',e=>{
+    if(state!=='creatorEdit') return;
+    creatorPainting = true;
+    try{ canvas.setPointerCapture(e.pointerId); }catch(_){}
+    creatorPaint(e);
+  });
+  canvas.addEventListener('pointermove',e=>{ if(creatorPainting) creatorPaint(e); });
+  ['pointerup','pointercancel','lostpointercapture'].forEach(type=>canvas.addEventListener(type,()=>{ creatorPainting = false; }));
+  canvas.addEventListener('contextmenu',e=>{ if(creatorActive()) e.preventDefault(); });
+  document.addEventListener('keydown',e=>{
+    if(state==='creatorPlay' && creatorFrog){
+      if((e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW') && !e.repeat) creatorFrog.jumpBuffer = 0.14;
+      else if(e.code==='KeyR' && !e.repeat) startCreatorPlay();
+      else if(e.code==='Escape'){ e.preventDefault(); backToCreatorEditor(); }
+    }
+  });
+
+  // ----- snap-block program panel -----
+  function creatorOpenProgramPanel(key){
+    creatorProgramKey = key;
+    if(!creatorPrograms[key]) creatorPrograms[key] = [];
+    creatorRenderProgramPanel();
+    creatorProgramPanel.style.display = 'block';
+  }
+  function creatorCloseProgramPanel(){
+    creatorProgramKey = null;
+    creatorProgramPanel.style.display = 'none';
+  }
+  function creatorRenderProgramPanel(){
+    if(!creatorProgramKey) return;
+    const program = creatorPrograms[creatorProgramKey] || [];
+    creatorProgramChips.innerHTML = '';
+    if(!program.length){
+      const empty = document.createElement('span');
+      empty.textContent = 'No actions yet — add some below!';
+      empty.style.cssText = 'color:#d8eee9;font-weight:700;font-size:12px;';
+      creatorProgramChips.appendChild(empty);
+    }
+    program.forEach((action,index)=>{
+      const chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'action secondary';
+      chip.style.cssText = 'pointer-events:auto;padding:7px 10px;';
+      chip.textContent = CREATOR_ACTIONS[action].label + ' ✕';
+      chip.title = 'Remove this action';
+      chip.addEventListener('click',()=>{ program.splice(index,1); creatorRenderProgramPanel(); });
+      creatorProgramChips.appendChild(chip);
+      if(index<program.length-1){
+        const arrow = document.createElement('span');
+        arrow.textContent = '➜'; arrow.style.cssText = 'color:#ffd23e;font-weight:900;';
+        creatorProgramChips.appendChild(arrow);
+      }
+    });
+    creatorProgramAdds.innerHTML = '';
+    for(const id of Object.keys(CREATOR_ACTIONS)){
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'action ghost';
+      btn.style.cssText = 'pointer-events:auto;padding:7px 10px;';
+      btn.textContent = '+ ' + CREATOR_ACTIONS[id].label;
+      btn.addEventListener('click',()=>{
+        if(program.length>=6){ creatorSetStatus('A trigger can hold up to 6 actions.'); return; }
+        program.push(id); creatorRenderProgramPanel();
+      });
+      creatorProgramAdds.appendChild(btn);
+    }
+  }
+
+  // ----- save / load dialogs -----
+  function creatorEscapeHtml(text){
+    return String(text).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  }
+  function creatorCloseDialog(){
+    state = 'creatorEdit'; hideOverlay(); creatorShowBars('edit'); ensureCreatorLoop();
+  }
+  function showCreatorSave(){
+    state = 'creatorDialog'; syncPauseControl(); overlay.hidden = false;
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">💾</div><h2>SAVE LEVEL</h2><p>Give your level a name. It saves on this device only.</p>' +
+      '<input id="creator-save-name" maxlength="24" value="' + creatorEscapeHtml(creatorCurrentName) + '" autocomplete="off" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
+      '<div class="button-row"><button type="button" class="action primary" id="creator-save-go">SAVE</button><button type="button" class="action ghost" id="creator-save-cancel">CANCEL</button></div></div>';
+    document.getElementById('creator-save-go').addEventListener('click',()=>{
+      const name = document.getElementById('creator-save-name').value.trim() || 'My Level';
+      const store = creatorLoadStore();
+      store[name] = {g:creatorGridToString(creatorGrid), p:creatorCopyPrograms(creatorPrograms)};
+      creatorCurrentName = name;
+      creatorCloseDialog();
+      creatorSetStatus(creatorSaveStore(store) ? 'Saved "' + name + '"! 📂 LOAD can bring it back any time.' : 'Hmm, saving did not work on this browser.');
+    });
+    document.getElementById('creator-save-cancel').addEventListener('click',()=>creatorCloseDialog());
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-save-go'));
+  }
+  function showCreatorLoad(){
+    state = 'creatorDialog'; syncPauseControl(); overlay.hidden = false;
+    const store = creatorLoadStore();
+    const names = Object.keys(store);
+    let rows = '<div style="display:flex;flex-direction:column;gap:8px;margin-top:14px;text-align:left">';
+    rows += '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><strong>🌟 Example Level</strong><button type="button" class="action secondary" data-load-example="1" style="pointer-events:auto;padding:8px 12px">LOAD</button></div>';
+    if(!names.length) rows += '<p style="margin:4px 0">No saved levels yet. Build something and tap 💾 SAVE!</p>';
+    for(const name of names){
+      rows += '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><strong>' + creatorEscapeHtml(name) + '</strong><span><button type="button" class="action secondary" data-load-name="' + creatorEscapeHtml(name) + '" style="pointer-events:auto;padding:8px 12px">LOAD</button> <button type="button" class="action ghost" data-delete-name="' + creatorEscapeHtml(name) + '" style="pointer-events:auto;padding:8px 12px">✕</button></span></div>';
+    }
+    rows += '</div>';
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">📂</div><h2>LOAD LEVEL</h2><p>Pick a level to edit and play.</p>' + rows +
+      '<div class="button-row"><button type="button" class="action ghost" id="creator-load-cancel">CANCEL</button></div></div>';
+    overlay.querySelector('[data-load-example]').addEventListener('click',()=>{
+      creatorLoadExample(); creatorCloseDialog(); creatorSetStatus('Example Level loaded. Hit PLAY to try it!');
+    });
+    overlay.querySelectorAll('[data-load-name]').forEach(btn=>btn.addEventListener('click',()=>{
+      const entry = creatorLoadStore()[btn.getAttribute('data-load-name')];
+      if(!entry) return;
+      creatorGrid = creatorGridFromString(entry.g);
+      creatorPrograms = creatorCopyPrograms(entry.p);
+      creatorCurrentName = btn.getAttribute('data-load-name');
+      creatorProgramKey = null;
+      creatorCloseDialog();
+      creatorSetStatus('Loaded "' + creatorCurrentName + '". Hit PLAY to try it!');
+    }));
+    overlay.querySelectorAll('[data-delete-name]').forEach(btn=>btn.addEventListener('click',()=>{
+      const store2 = creatorLoadStore();
+      delete store2[btn.getAttribute('data-delete-name')];
+      creatorSaveStore(store2);
+      showCreatorLoad();
+    }));
+    document.getElementById('creator-load-cancel').addEventListener('click',()=>creatorCloseDialog());
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-load-cancel'));
+  }
+
+  // ----- creator DOM bars (built once, shown/hidden per mode) -----
+  function creatorMakeBar(cssText){
+    const bar = document.createElement('div');
+    bar.style.cssText = cssText;
+    stage.appendChild(bar);
+    return bar;
+  }
+  function creatorMakeButton(parent,label,cls,onClick,cssText){
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'action ' + (cls||'secondary');
+    btn.textContent = label;
+    btn.style.cssText = 'pointer-events:auto;padding:8px 12px;' + (cssText||'');
+    btn.addEventListener('click',onClick);
+    parent.appendChild(btn);
+    return btn;
+  }
+  const creatorBar = creatorMakeBar('position:absolute;top:8px;left:8px;right:8px;z-index:6;display:none;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;pointer-events:none;');
+  const creatorToolButtons = {};
+  for(const [tool,label] of CREATOR_TOOLS){
+    const btn = creatorMakeButton(creatorBar,label,'secondary',()=>{
+      creatorTool = tool;
+      if(tool!=='program') creatorCloseProgramPanel();
+      creatorUpdateToolUI();
+    });
+    creatorToolButtons[tool] = btn;
+  }
+  const creatorStatus = document.createElement('div');
+  creatorStatus.style.cssText = 'flex-basis:100%;text-align:center;color:#fff;font-weight:800;font-size:12px;text-shadow:0 1px 4px #0009;pointer-events:none;';
+  creatorBar.appendChild(creatorStatus);
+  creatorMakeButton(creatorBar,'▶ PLAY','primary',()=>startCreatorPlay());
+  creatorMakeButton(creatorBar,'💾 SAVE','secondary',()=>showCreatorSave());
+  creatorMakeButton(creatorBar,'📂 LOAD','secondary',()=>showCreatorLoad());
+  creatorMakeButton(creatorBar,'🌍 GROUND','secondary',()=>{
+    const bottom = creatorGrid[CREATOR_ROWS-1];
+    const filled = bottom.every(v=>v!==0);
+    for(let c=0;c<CREATOR_COLS;c++){
+      if(filled) creatorSetCell(c,CREATOR_ROWS-1,0);
+      else if(bottom[c]===0) creatorGrid[CREATOR_ROWS-1][c]=1;
+    }
+    creatorSetStatus(filled ? 'Ground row cleared. Watch out for pits!' : 'Ground row filled in.');
+  });
+  let creatorClearBtn = creatorMakeButton(creatorBar,'🗑 CLEAR','ghost',()=>{
+    if(creatorClearBtn.dataset.armed){
+      delete creatorClearBtn.dataset.armed; creatorClearBtn.textContent = '🗑 CLEAR';
+      creatorGrid = creatorBlankGrid(true); creatorPrograms = {}; creatorProgramKey = null; creatorCloseProgramPanel();
+      creatorSetStatus('Cleared! Fresh ground row, ready to build.');
+    } else {
+      creatorClearBtn.dataset.armed = '1'; creatorClearBtn.textContent = '🗑 SURE?';
+      setTimeout(()=>{ delete creatorClearBtn.dataset.armed; creatorClearBtn.textContent = '🗑 CLEAR'; },2600);
+    }
+  });
+  creatorMakeButton(creatorBar,'🏠 MENU','ghost',()=>exitCreatorToMenu());
+  function creatorUpdateToolUI(){
+    for(const [tool] of CREATOR_TOOLS){
+      const btn = creatorToolButtons[tool];
+      if(btn) btn.style.outline = String(tool)===String(creatorTool) ? '3px solid #ffd23e' : '';
+    }
+  }
+  creatorUpdateToolUI();
+
+  const creatorPlayBar = creatorMakeBar('position:absolute;top:8px;left:8px;right:8px;z-index:6;display:none;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;pointer-events:none;');
+  const creatorHud = document.createElement('span');
+  creatorHud.style.cssText = 'color:#fff;font-weight:900;font-size:14px;text-shadow:0 1px 4px #0009;pointer-events:none;';
+  creatorPlayBar.appendChild(creatorHud);
+  creatorMakeButton(creatorPlayBar,'↺ RESTART','secondary',()=>startCreatorPlay());
+  creatorMakeButton(creatorPlayBar,'✏️ EDIT','ghost',()=>backToCreatorEditor());
+  creatorMakeButton(creatorPlayBar,'🏠 MENU','ghost',()=>exitCreatorToMenu());
+
+  const creatorTouchBar = creatorMakeBar('position:absolute;bottom:10px;left:10px;right:10px;z-index:6;display:none;justify-content:space-between;align-items:flex-end;pointer-events:none;');
+  const creatorTouchLeft = document.createElement('div');
+  creatorTouchLeft.style.cssText = 'display:flex;gap:10px;';
+  creatorTouchBar.appendChild(creatorTouchLeft);
+  function creatorHoldButton(parent,label,onPress,onRelease){
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.textContent = label;
+    btn.style.cssText = 'pointer-events:auto;width:58px;height:58px;border-radius:50%;border:2px solid #ffffff9c;background:#163b49cc;color:#fff;font-size:22px;font-weight:900;touch-action:none;';
+    btn.addEventListener('pointerdown',e=>{ e.preventDefault(); onPress(); try{ btn.setPointerCapture(e.pointerId); }catch(_){} });
+    ['pointerup','pointercancel','lostpointercapture'].forEach(type=>btn.addEventListener(type,()=>onRelease()));
+    btn.addEventListener('contextmenu',e=>e.preventDefault());
+    parent.appendChild(btn);
+    return btn;
+  }
+  creatorHoldButton(creatorTouchLeft,'◀',()=>{ creatorTouch.left = true; },()=>{ creatorTouch.left = false; });
+  creatorHoldButton(creatorTouchLeft,'▶',()=>{ creatorTouch.right = true; },()=>{ creatorTouch.right = false; });
+  creatorHoldButton(creatorTouchBar,'⬆',()=>{ if(creatorFrog) creatorFrog.jumpBuffer = 0.14; },()=>{});
+
+  const creatorProgramPanel = creatorMakeBar('position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:7;display:none;width:min(94%,560px);padding:12px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.16);background:linear-gradient(180deg,rgba(24,62,72,.97),rgba(8,22,29,.97));box-shadow:0 20px 50px rgba(0,0,0,.4);text-align:center;');
+  const creatorProgramTitle = document.createElement('div');
+  creatorProgramTitle.innerHTML = '<strong style="color:#ffd23e">🧩 WHEN</strong> <span style="color:#d8eee9;font-weight:700">the frog lands on this trigger</span> <strong style="color:#ffd23e">→ DO:</strong>';
+  creatorProgramPanel.appendChild(creatorProgramTitle);
+  const creatorProgramChips = document.createElement('div');
+  creatorProgramChips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;justify-content:center;align-items:center;margin-top:10px;';
+  creatorProgramPanel.appendChild(creatorProgramChips);
+  const creatorProgramAdds = document.createElement('div');
+  creatorProgramAdds.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-top:10px;';
+  creatorProgramPanel.appendChild(creatorProgramAdds);
+  creatorMakeButton(creatorProgramPanel,'✔ DONE','primary',()=>creatorCloseProgramPanel(),'margin-top:10px;');
+
   function syncAchievementScreen(){
     const earned=achievementData.earned;
     const summary=overlay.querySelector('[data-achievement-summary]');
@@ -1356,7 +2010,7 @@
     bottomBar.classList.remove('is-hidden');
     overlay.hidden=false;
     const content={
-      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['🎄 CHRISTMAS SONG','secondary',()=>showChristmasSong()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
+      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['🛠️ LEVEL CREATOR','secondary',()=>showCreator()],['🎄 CHRISTMAS SONG','secondary',()=>showChristmasSong()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
       mathSetup:{emoji:'🧮',title:'MATH MODE',text:'Choose your math. At every portal, answer two questions in 40 seconds. One correct answer opens the portal.',buttons:[...mathOperations.map(op=>[op,'secondary',()=>{mathOperation=op;startGame('math');}]),['BACK TO MENU','ghost',returnToMenu]]},
       mathQuestion:{emoji:'🧮',title:options.title,text:options.text,buttons:options.buttons},
       mathRetry:{emoji:'🐸',title:'TRY THE PORTAL AGAIN',text:options.text,buttons:[['TRY AGAIN','primary',beginMathQuiz],['MAIN MENU','ghost',returnToMenu]]},
