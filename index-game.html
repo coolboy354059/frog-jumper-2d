@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR visuals now match the main game (Teo's screenshot): Froggy Fields sky and two-layer hills, a water band with ripples along the bottom, the Christmas snowfall, and normal blocks drawn as the game's platforms (dirt body, grass + pale trim dashes only on top of a stack) so rows of blocks read as long grassy platforms. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR now draws the frog with the player's own equipped skin and hat (reuses the main drawPlayer with a temporary player/camera swap) instead of always the red starter frog. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a LEVEL CREATOR mode: build levels on a 24x15 block grid (normal, bounce, coin, spike, goal, trigger and door blocks), play them with the frog, and save/load named levels in localStorage (frogJumperCreatorLevels). Trigger blocks carry a tiny Blockly-style snap-block program (WHEN the frog lands -> DO bounce / spawn coin / open door / play sound / +10 points), saved with the level. Note: the real Google Blockly library was not embedded because the game is a self-contained offline single file; a small snap-block system with the same WHEN -> DO idea is built in instead. The creator is fully self-contained (own states, loop and physics) so existing modes are untouched. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
@@ -1089,16 +1090,27 @@
   function drawCreator(time){
     const grid = (state==='creatorPlay'||state==='creatorWin'||state==='creatorOver') && creatorPlayGrid ? creatorPlayGrid : creatorGrid;
     if(!grid) return;
+    // Background matches the main game's Froggy Fields look: same sky, two
+    // layers of rounded hills, and a water band along the bottom.
     const g = ctx.createLinearGradient(0,0,0,H);
-    g.addColorStop(0,'#7ed6ff'); g.addColorStop(1,'#dff8ff');
+    g.addColorStop(0,'#76d9ff'); g.addColorStop(1,'#d7f8ff');
     ctx.fillStyle = g; ctx.fillRect(0,0,W,H);
     ctx.fillStyle = '#ffffffa8';
     for(let i=0;i<5;i++){ const x=(i*230+40)%(W+120)-60, y=42+(i%3)*44; roundedRect(x,y,78,24,12,ctx.fillStyle); }
-    ctx.fillStyle = '#8fd07a';
-    for(let i=-1;i<6;i++){ ctx.beginPath(); ctx.ellipse(i*210+90,612,150,64,0,Math.PI,Math.PI*2); ctx.fill(); }
+    for(let layer=0;layer<2;layer++){
+      const base=layer===0?470:520, spacing=layer===0?225:185;
+      ctx.fillStyle=layer===0?'#b5efaa':'#93df9d';
+      for(let i=-2;i<8;i++){
+        const x=i*spacing-spacing;
+        ctx.beginPath(); ctx.ellipse(x+spacing*.5,base,spacing*.72,90+(i%3)*11,0,Math.PI,Math.PI*2); ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#a8dcf2'; ctx.globalAlpha = .9; ctx.fillRect(0,565,W,35); ctx.globalAlpha = 1;
+    ctx.strokeStyle = '#ffffffaa'; ctx.lineWidth = 2;
+    for(let i=0;i<12;i++){ const x=(i*97)%(W+40)-20; ctx.beginPath(); ctx.ellipse(x,583,17,3,0,0,Math.PI*2); ctx.stroke(); }
     for(let r=0;r<CREATOR_ROWS;r++) for(let c=0;c<CREATOR_COLS;c++){
       const code = grid[r][c];
-      if(code) drawCreatorBlock(code, c*CREATOR_CELL, r*CREATOR_CELL, time);
+      if(code) drawCreatorBlock(code, c*CREATOR_CELL, r*CREATOR_CELL, time, grid, r, c);
       else if(state==='creatorEdit'){ ctx.fillStyle = 'rgba(255,255,255,0.05)'; ctx.fillRect(c*CREATOR_CELL+1, r*CREATOR_CELL+1, CREATOR_CELL-2, CREATOR_CELL-2); }
     }
     if(state==='creatorEdit'){
@@ -1120,12 +1132,34 @@
       for(const coin of creatorDynCoins){ if(!coin.taken) drawCreatorCoin(coin.x, coin.y + Math.sin(time*3+coin.phase)*3); }
       if(creatorFrog) drawCreatorFrog(creatorFrog, 1);
     }
+    drawCreatorSnow(time);
   }
-  function drawCreatorBlock(code,x,y,time){
-    if(code===1){ // normal block: earthy body, grassy top (like the game's platforms)
-      roundedRect(x+1,y+1,38,38,6,'#8a5a2b');
-      roundedRect(x+1,y+1,38,12,6,'#58b368');
+  function drawCreatorSnow(time){
+    // Same gentle Christmas snowfall as the main game, computed from time so
+    // it also falls in the editor (the main snow system only runs in levels).
+    if(reduceMotion) return;
+    ctx.fillStyle = '#ffffff';
+    for(let i=0;i<40;i++){
+      const speed = 21+(i%5)*8;
+      const y = ((i*211.7 + time*speed) % (H+12)) - 6;
+      const x = (i*149.3)%W + Math.sin(time*.6 + i*1.93) * 10;
+      ctx.globalAlpha = .55 + .35*Math.abs(Math.sin(i*1.93 + time*.4));
+      ctx.beginPath(); ctx.arc(x, y, 1.9+(i%4)*.9, 0, Math.PI*2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  function drawCreatorBlock(code,x,y,time,grid,r,c){
+    if(code===1){ // normal block: drawn like the main game's platforms — dirt
+      // body, grass with pale trim dashes only on the top of a stack, so a row
+      // of blocks reads as one long grassy platform.
+      ctx.fillStyle = '#8a5b39'; ctx.fillRect(x,y,40,40);
       ctx.fillStyle = '#00000022'; ctx.fillRect(x+9,y+24,7,3); ctx.fillRect(x+25,y+30,7,3);
+      const above = r>0 ? grid[r-1][c] : 0;
+      if(above!==1){
+        ctx.fillStyle = '#59cf56'; ctx.fillRect(x,y,40,10);
+        ctx.fillStyle = '#c6ff83'; ctx.fillRect(x+8,y+1,8,3); ctx.fillRect(x+25,y+1,8,3);
+        ctx.fillStyle = '#00000018'; ctx.fillRect(x,y+10,40,2);
+      }
     } else if(code===2){ // bounce block
       roundedRect(x+1,y+1,38,38,8,'#8b5cf6');
       roundedRect(x+1,y+1,38,12,6,'#c4b5fd');
