@@ -17,6 +17,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Add Galaxy, Snow, Lava, Axolotl, Panda, and Robo Ribbit frog skins to the shop and player renderer with vector-drawn artwork and saved shop unlock support. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
+<!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
 <!-- CHANGE LOG: 2026-11-25 — Fix touch, keyboard and controller activation and return focus to gameplay after using tools. -->
 <!-- CHANGE LOG: 2026-11-25 — Require two distinct Math Mode answers, preserve quiz time across tab switches, and show the final answer. -->
 <!-- CHANGE LOG: 2026-11-23 — Add a BLACK FRIDAY 45% OFF banner at the top of the shop. -->
@@ -763,6 +764,12 @@
     document.getElementById('achievements-back').addEventListener('click',()=>showOverlay('menu'));
     activateOverlayDialog(document.getElementById('achievements-back'));
   }
+  function showChristmasSong(){
+    state='christmasSong';syncPauseControl();window.clearTimeout(bottomBarTimer);bottomBar.classList.remove('is-hidden');overlay.hidden=false;
+    overlay.innerHTML='<div class="overlay-card"><div class="big-frog" aria-hidden="true">🎄</div><h2>FROG JUMPER CHRISTMAS</h2><p>The official Christmas song — tap play and enjoy!</p><video id="christmas-song-video" src="assets/frog-jumper-christmas-song.mp4" controls autoplay playsinline style="width:100%;max-width:340px;border-radius:14px;background:#000"></video><div class="button-row"><button type="button" class="action ghost" id="christmas-song-back">BACK TO MENU</button></div></div>';
+    document.getElementById('christmas-song-back').addEventListener('click',()=>{const v=document.getElementById('christmas-song-video');if(v)v.pause();showOverlay('menu');});
+    activateOverlayDialog(document.getElementById('christmas-song-back'));
+  }
   function syncAchievementScreen(){
     const earned=achievementData.earned;
     const summary=overlay.querySelector('[data-achievement-summary]');
@@ -1349,7 +1356,7 @@
     bottomBar.classList.remove('is-hidden');
     overlay.hidden=false;
     const content={
-      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
+      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['🎄 CHRISTMAS SONG','secondary',()=>showChristmasSong()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
       mathSetup:{emoji:'🧮',title:'MATH MODE',text:'Choose your math. At every portal, answer two questions in 40 seconds. One correct answer opens the portal.',buttons:[...mathOperations.map(op=>[op,'secondary',()=>{mathOperation=op;startGame('math');}]),['BACK TO MENU','ghost',returnToMenu]]},
       mathQuestion:{emoji:'🧮',title:options.title,text:options.text,buttons:options.buttons},
       mathRetry:{emoji:'🐸',title:'TRY THE PORTAL AGAIN',text:options.text,buttons:[['TRY AGAIN','primary',beginMathQuiz],['MAIN MENU','ghost',returnToMenu]]},
