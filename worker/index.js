@@ -172,6 +172,53 @@ export default {
       }
     }
 
+    // ===== Frog Name profiles: the persistent name owns the coin wallet =====
+    // Stored in the same KV namespace under "profile:<lowercase name>" as
+    // {name, coins, updatedAt}. Writes are last-writer-wins by client
+    // timestamp so a stale tab cannot rewind a newer balance; the client
+    // merges with max(local, cloud) on load so coins are never lost.
+    if (url.pathname === "/profile" && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON profile." }, 400, headers);
+      const rawName = String(body.name || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      if (!rawName) return json({ error: "Choose a frog name first." }, 400, headers);
+      const coins = Number(body.coins);
+      if (!Number.isSafeInteger(coins) || coins < 0 || coins > 100000000) {
+        return json({ error: "Coin balance is not valid." }, 400, headers);
+      }
+      const ts = Number.isSafeInteger(Number(body.ts)) && Number(body.ts) > 0 ? Number(body.ts) : Date.now();
+      const key = "profile:" + rawName.toLowerCase();
+      const existingRaw = await env.LEVELS.get(key);
+      if (existingRaw) {
+        try {
+          const existing = JSON.parse(existingRaw);
+          if (Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
+            return json({ name: existing.name, coins: existing.coins, stale: true }, 200, headers);
+          }
+        } catch { /* fall through and overwrite the broken record */ }
+      }
+      const profile = { name: rawName, coins, updatedAt: ts };
+      await env.LEVELS.put(key, JSON.stringify(profile));
+      return json(profile, 200, headers);
+    }
+
+    const profileMatch = /^\/profile\/(.+)$/.exec(url.pathname);
+    if (profileMatch && request.method === "GET") {
+      if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
+      let wanted = "";
+      try { wanted = decodeURIComponent(profileMatch[1]).replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH); } catch { wanted = ""; }
+      if (!wanted) return json({ error: "Choose a frog name first." }, 400, headers);
+      const raw = await env.LEVELS.get("profile:" + wanted.toLowerCase());
+      if (!raw) return json({ name: wanted, coins: null }, 404, headers);
+      try {
+        const profile = JSON.parse(raw);
+        return json({ name: profile.name, coins: profile.coins, updatedAt: profile.updatedAt }, 200, headers);
+      } catch {
+        return json({ error: "Profile data is broken." }, 500, headers);
+      }
+    }
+
     if (url.pathname === "/crash" && request.method === "POST") {
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object describing the crash." }, 400, headers);
