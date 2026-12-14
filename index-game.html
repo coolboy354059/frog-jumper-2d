@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR visuals now match the main game (Teo's screenshot): Froggy Fields sky and two-layer hills, a water band with ripples along the bottom, the Christmas snowfall, and normal blocks drawn as the game's platforms (dirt body, grass + pale trim dashes only on top of a stack) so rows of blocks read as long grassy platforms. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR now draws the frog with the player's own equipped skin and hat (reuses the main drawPlayer with a temporary player/camera swap) instead of always the red starter frog. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a LEVEL CREATOR mode: build levels on a 24x15 block grid (normal, bounce, coin, spike, goal, trigger and door blocks), play them with the frog, and save/load named levels in localStorage (frogJumperCreatorLevels). Trigger blocks carry a tiny Blockly-style snap-block program (WHEN the frog lands -> DO bounce / spawn coin / open door / play sound / +10 points), saved with the level. Note: the real Google Blockly library was not embedded because the game is a self-contained offline single file; a small snap-block system with the same WHEN -> DO idea is built in instead. The creator is fully self-contained (own states, loop and physics) so existing modes are untouched. -->
@@ -1357,6 +1358,85 @@
     if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-load-cancel'));
   }
 
+  // ----- online levels: publish + finder (Cloudflare KV via the game worker) -----
+  function showCreatorPublish(){
+    state = 'creatorDialog'; syncPauseControl(); overlay.hidden = false;
+    let author = '';
+    try{ author = localStorage.getItem('frogJumperCreatorAuthor') || ''; }catch(_){}
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">🌐</div><h2>PUBLISH LEVEL</h2><p>Put your level online so ANYONE can find and play it in 🔍 FIND. It needs a 🏁 goal block!</p>' +
+      '<input id="creator-publish-name" maxlength="24" value="' + creatorEscapeHtml(creatorCurrentName) + '" autocomplete="off" placeholder="Level name" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit;margin-bottom:8px">' +
+      '<input id="creator-publish-author" maxlength="16" value="' + creatorEscapeHtml(author) + '" autocomplete="off" placeholder="Your frog name (author)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
+      '<p id="creator-publish-msg" style="min-height:20px"></p>' +
+      '<div class="button-row"><button type="button" class="action primary" id="creator-publish-go">🌐 PUBLISH</button><button type="button" class="action ghost" id="creator-publish-cancel">CANCEL</button></div></div>';
+    const msg = document.getElementById('creator-publish-msg');
+    document.getElementById('creator-publish-go').addEventListener('click',async (ev)=>{
+      const name = document.getElementById('creator-publish-name').value.trim() || 'My Level';
+      const authorName = document.getElementById('creator-publish-author').value.trim() || 'Anonymous';
+      try{ localStorage.setItem('frogJumperCreatorAuthor', authorName); }catch(_){}
+      ev.target.disabled = true; msg.textContent = 'Publishing…';
+      try{
+        const res = await fetch(MULTIPLAYER_API + '/levels', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, author:authorName, g:creatorGridToString(creatorGrid), p:creatorCopyPrograms(creatorPrograms)})});
+        const data = await res.json().catch(()=>({}));
+        if(!res.ok) throw new Error(data.error || 'Publish failed.');
+        creatorCurrentName = name;
+        msg.textContent = '🎉 Published! Anyone can play it now in 🔍 FIND.';
+        ev.target.textContent = '✅ DONE';
+      }catch(err){
+        msg.textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not reach the level server. Check your internet and try again.');
+        ev.target.disabled = false;
+      }
+    });
+    document.getElementById('creator-publish-cancel').addEventListener('click',()=>creatorCloseDialog());
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-publish-go'));
+  }
+  function showCreatorFinder(){
+    state = 'creatorDialog'; syncPauseControl(); overlay.hidden = false;
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">🔍</div><h2>LEVEL FINDER</h2><p id="creator-finder-msg">Loading levels from the cloud…</p><div id="creator-finder-list"></div>' +
+      '<div class="button-row"><button type="button" class="action ghost" id="creator-finder-cancel">CANCEL</button></div></div>';
+    document.getElementById('creator-finder-cancel').addEventListener('click',()=>creatorCloseDialog());
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('creator-finder-cancel'));
+    (async ()=>{
+      const msg = document.getElementById('creator-finder-msg');
+      const list = document.getElementById('creator-finder-list');
+      if(!msg || !list) return;
+      try{
+        const res = await fetch(MULTIPLAYER_API + '/levels');
+        const data = await res.json().catch(()=>({}));
+        if(!res.ok) throw new Error(data.error || 'Finder failed.');
+        const levels = Array.isArray(data.levels) ? data.levels : [];
+        if(!levels.length){ msg.textContent = 'No online levels yet. Be the first — build one and tap 🌐 PUBLISH!'; return; }
+        msg.textContent = levels.length + ' level' + (levels.length===1?'':'s') + ' online. Tap ▶ PLAY to jump in!';
+        let rows = '<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;text-align:left;max-height:300px;overflow:auto">';
+        for(const lv of levels){
+          const when = lv.createdAt ? new Date(lv.createdAt).toLocaleDateString() : '';
+          rows += '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><span><strong>' + creatorEscapeHtml(lv.name || 'Level') + '</strong><br><small>by ' + creatorEscapeHtml(lv.author || 'Anonymous') + (when ? ' · ' + when : '') + '</small></span><button type="button" class="action primary" data-play-id="' + creatorEscapeHtml(lv.id) + '" style="pointer-events:auto;padding:8px 12px">▶ PLAY</button></div>';
+        }
+        rows += '</div>';
+        list.innerHTML = rows;
+        list.querySelectorAll('[data-play-id]').forEach(btn=>btn.addEventListener('click',async ()=>{
+          btn.disabled = true; btn.textContent = 'LOADING…';
+          try{
+            const r2 = await fetch(MULTIPLAYER_API + '/levels/' + encodeURIComponent(btn.getAttribute('data-play-id')));
+            const lvl = await r2.json().catch(()=>({}));
+            if(!r2.ok) throw new Error(lvl.error || 'Could not load that level.');
+            creatorGrid = creatorGridFromString(lvl.g);
+            creatorPrograms = creatorCopyPrograms(lvl.p);
+            creatorCurrentName = lvl.name || 'Online Level';
+            creatorProgramKey = null;
+            creatorCloseDialog();
+            creatorSetStatus('Playing "' + creatorCurrentName + '" by ' + (lvl.author || 'Anonymous') + ' 🌐');
+            startCreatorPlay();
+          }catch(err){
+            btn.disabled = false; btn.textContent = '▶ PLAY';
+            msg.textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not load that level.');
+          }
+        }));
+      }catch(err){
+        msg.textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not reach the level server. Check your internet and try again.');
+      }
+    })();
+  }
+
   // ----- creator DOM bars (built once, shown/hidden per mode) -----
   function creatorMakeBar(cssText){
     const bar = document.createElement('div');
@@ -1389,6 +1469,8 @@
   creatorMakeButton(creatorBar,'▶ PLAY','primary',()=>startCreatorPlay());
   creatorMakeButton(creatorBar,'💾 SAVE','secondary',()=>showCreatorSave());
   creatorMakeButton(creatorBar,'📂 LOAD','secondary',()=>showCreatorLoad());
+  creatorMakeButton(creatorBar,'🌐 PUBLISH','secondary',()=>showCreatorPublish());
+  creatorMakeButton(creatorBar,'🔍 FIND','secondary',()=>showCreatorFinder());
   creatorMakeButton(creatorBar,'🌍 GROUND','secondary',()=>{
     const bottom = creatorGrid[CREATOR_ROWS-1];
     const filled = bottom.every(v=>v!==0);
