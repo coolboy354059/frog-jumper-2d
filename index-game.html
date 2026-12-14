@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR visuals now match the main game (Teo's screenshot): Froggy Fields sky and two-layer hills, a water band with ripples along the bottom, the Christmas snowfall, and normal blocks drawn as the game's platforms (dirt body, grass + pale trim dashes only on top of a stack) so rows of blocks read as long grassy platforms. -->
@@ -1413,28 +1414,46 @@
         const levels = Array.isArray(data.levels) ? data.levels : [];
         if(!levels.length){ msg.textContent = 'No online levels yet. Be the first — build one and tap 🌐 PUBLISH!'; return; }
         msg.textContent = levels.length + ' level' + (levels.length===1?'':'s') + ' online. Tap ▶ PLAY to jump in!';
+        let myName = '';
+        try{ myName = (localStorage.getItem('frogJumperCreatorAuthor') || '').trim().toLowerCase(); }catch(_){}
         let rows = '<div style="display:flex;flex-direction:column;gap:8px;margin-top:10px;text-align:left;max-height:300px;overflow:auto">';
         for(const lv of levels){
           const when = lv.createdAt ? new Date(lv.createdAt).toLocaleDateString() : '';
-          rows += '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><span><strong>' + creatorEscapeHtml(lv.name || 'Level') + '</strong><br><small>by ' + creatorEscapeHtml(lv.author || 'Anonymous') + (when ? ' · ' + when : '') + '</small></span><button type="button" class="action primary" data-play-id="' + creatorEscapeHtml(lv.id) + '" style="pointer-events:auto;padding:8px 12px">▶ PLAY</button></div>';
+          const mine = myName && String(lv.author || '').trim().toLowerCase() === myName;
+          rows += '<div style="display:flex;gap:8px;align-items:center;justify-content:space-between"><span><strong>' + creatorEscapeHtml(lv.name || 'Level') + '</strong><br><small>by ' + creatorEscapeHtml(lv.author || 'Anonymous') + (when ? ' · ' + when : '') + '</small></span><span style="white-space:nowrap"><button type="button" class="action primary" data-play-id="' + creatorEscapeHtml(lv.id) + '" style="pointer-events:auto;padding:8px 12px">▶ PLAY</button>' + (mine ? ' <button type="button" class="action secondary" data-edit-id="' + creatorEscapeHtml(lv.id) + '" style="pointer-events:auto;padding:8px 12px">✏️ EDIT</button>' : '') + '</span></div>';
         }
         rows += '</div>';
         list.innerHTML = rows;
+        const loadOnlineLevel = async (id)=>{
+          const r2 = await fetch(MULTIPLAYER_API + '/levels/' + encodeURIComponent(id));
+          const lvl = await r2.json().catch(()=>({}));
+          if(!r2.ok) throw new Error(lvl.error || 'Could not load that level.');
+          creatorGrid = creatorGridFromString(lvl.g);
+          creatorPrograms = creatorCopyPrograms(lvl.p);
+          creatorCurrentName = lvl.name || 'Online Level';
+          creatorProgramKey = null;
+          return lvl;
+        };
         list.querySelectorAll('[data-play-id]').forEach(btn=>btn.addEventListener('click',async ()=>{
           btn.disabled = true; btn.textContent = 'LOADING…';
           try{
-            const r2 = await fetch(MULTIPLAYER_API + '/levels/' + encodeURIComponent(btn.getAttribute('data-play-id')));
-            const lvl = await r2.json().catch(()=>({}));
-            if(!r2.ok) throw new Error(lvl.error || 'Could not load that level.');
-            creatorGrid = creatorGridFromString(lvl.g);
-            creatorPrograms = creatorCopyPrograms(lvl.p);
-            creatorCurrentName = lvl.name || 'Online Level';
-            creatorProgramKey = null;
+            const lvl = await loadOnlineLevel(btn.getAttribute('data-play-id'));
             creatorCloseDialog();
             creatorSetStatus('Playing "' + creatorCurrentName + '" by ' + (lvl.author || 'Anonymous') + ' 🌐');
             startCreatorPlay();
           }catch(err){
             btn.disabled = false; btn.textContent = '▶ PLAY';
+            msg.textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not load that level.');
+          }
+        }));
+        list.querySelectorAll('[data-edit-id]').forEach(btn=>btn.addEventListener('click',async ()=>{
+          btn.disabled = true; btn.textContent = 'LOADING…';
+          try{
+            await loadOnlineLevel(btn.getAttribute('data-edit-id'));
+            creatorCloseDialog();
+            creatorSetStatus('✏️ Editing your "' + creatorCurrentName + '". Change anything — 🌐 PUBLISH posts it as the new version.');
+          }catch(err){
+            btn.disabled = false; btn.textContent = '✏️ EDIT';
             msg.textContent = '⚠️ ' + (err && err.message ? err.message : 'Could not load that level.');
           }
         }));
