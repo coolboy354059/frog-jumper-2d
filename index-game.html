@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — FROG NAME: a persistent player name (menu 🐸 FROG NAME, saved as frogJumperName) replaces the temp multiplayer name — the multiplayer screen prefills it and creating/joining a room saves it. The coin wallet now mirrors to the cloud under your frog name (worker /profile API in KV): on load the balance merges max(local, cloud) so coins follow your name across devices and are never lost, and changes sync every 15s and on tab hide/close. The level publish author also defaults to your frog name. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
@@ -1370,7 +1371,7 @@
   function showCreatorPublish(){
     state = 'creatorDialog'; syncPauseControl(); overlay.hidden = false;
     let author = '';
-    try{ author = localStorage.getItem('frogJumperCreatorAuthor') || ''; }catch(_){}
+    try{ author = localStorage.getItem('frogJumperCreatorAuthor') || getFrogName() || ''; }catch(_){}
     overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">🌐</div><h2>PUBLISH LEVEL</h2><p>Put your level online so ANYONE can find and play it in 🔍 FIND. It needs a 🏁 goal block!</p>' +
       '<input id="creator-publish-name" maxlength="24" value="' + creatorEscapeHtml(creatorCurrentName) + '" autocomplete="off" placeholder="Level name" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit;margin-bottom:8px">' +
       '<input id="creator-publish-author" maxlength="16" value="' + creatorEscapeHtml(author) + '" autocomplete="off" placeholder="Your frog name (author)" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
@@ -1842,6 +1843,75 @@
     try{window.localStorage.setItem('frogJumperShop',JSON.stringify(data));return true;}catch(_){return false;}
   }
   function saveWallet(){return writeStoredNumber('frogJumperWalletCoins',walletCoins);}
+
+  // ===== Frog Name (2026-12-13): one persistent name for multiplayer, the
+  // level creator, and the cloud coin wallet. The name lives in localStorage
+  // ('frogJumperName'); the coin balance is mirrored to the worker profile
+  // (KV) under that name, so coins follow the name across devices. On load
+  // the wallet merges max(local, cloud) so coins are never lost; changes are
+  // pushed back every 15s and when the tab hides or closes.
+  function cleanFrogName(value){
+    return String(value || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 16);
+  }
+  function getFrogName(){
+    try{ return cleanFrogName(window.localStorage.getItem('frogJumperName') || ''); }catch(_){ return ''; }
+  }
+  function setFrogName(name){
+    const cleaned = cleanFrogName(name);
+    if(!cleaned) return '';
+    try{ window.localStorage.setItem('frogJumperName', cleaned); }catch(_){}
+    return cleaned;
+  }
+  let lastCloudCoins = -1;
+  async function syncCoinsToCloud(){
+    const name = getFrogName();
+    if(!name || walletCoins === lastCloudCoins) return;
+    const sent = walletCoins;
+    try{
+      const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, keepalive:true, body:JSON.stringify({name, coins:sent, ts:Date.now()})});
+      if(res.ok) lastCloudCoins = sent;
+    }catch(_){}
+  }
+  async function loadCloudCoins(){
+    const name = getFrogName();
+    if(!name) return;
+    try{
+      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name));
+      if(res.ok){
+        const data = await res.json().catch(()=>null);
+        if(data && Number.isSafeInteger(data.coins) && data.coins > walletCoins){
+          walletCoins = data.coins;
+          saveWallet();
+          if(typeof updateHUD === 'function') updateHUD();
+        }
+      }
+    }catch(_){}
+    lastCloudCoins = -1;
+    syncCoinsToCloud();
+  }
+  setInterval(()=>{ syncCoinsToCloud(); }, 15000);
+  document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'hidden') syncCoinsToCloud(); });
+  window.addEventListener('beforeunload', ()=>{ syncCoinsToCloud(); });
+  loadCloudCoins();
+  function showFrogName(){
+    const current = getFrogName();
+    state = 'frogName'; syncPauseControl(); overlay.hidden = false;
+    overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">🐸</div><h2>FROG NAME</h2><p>' +
+      (current ? 'Your frog name is <strong>' + current.replace(/&/g,'&amp;').replace(/</g,'&lt;') + '</strong>. It is your name in multiplayer, on your published levels, and your 🪙 coins save to it in the cloud.' : 'Pick your frog name! It becomes your name in multiplayer, the author on your published levels, and your 🪙 coins save to it in the cloud — on any device.') +
+      '</p><input id="frog-name-input" maxlength="16" value="' + current.replace(/&/g,'&amp;').replace(/"/g,'&quot;') + '" autocomplete="nickname" placeholder="e.g. FroggyFan" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
+      '<p id="frog-name-msg" style="min-height:20px"></p>' +
+      '<div class="button-row"><button type="button" class="action primary" id="frog-name-save">SAVE NAME</button><button type="button" class="action ghost" id="frog-name-back">BACK TO MENU</button></div></div>';
+    document.getElementById('frog-name-save').addEventListener('click',()=>{
+      const name = setFrogName(document.getElementById('frog-name-input').value);
+      const msg = document.getElementById('frog-name-msg');
+      if(!name){ msg.textContent = 'Type a name first!'; return; }
+      msg.textContent = '✅ Saved! You are ' + name + ' now. Syncing your coins…';
+      lastCloudCoins = -1;
+      loadCloudCoins();
+    });
+    document.getElementById('frog-name-back').addEventListener('click',()=>showOverlay('menu'));
+    if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('frog-name-save'));
+  }
   function showShop(focusItemId=null){
     const previousCard=state==='shop'?overlay.querySelector('.shop-card'):null;
     const previousScroll=previousCard?.scrollTop??0;
@@ -2149,7 +2219,7 @@
     bottomBar.classList.remove('is-hidden');
     overlay.hidden=false;
     const content={
-      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['🛠️ LEVEL CREATOR','secondary',()=>showCreator()],['🎄 CHRISTMAS SONG','secondary',()=>showChristmasSong()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
+      menu:{emoji:'🐸',title:'FROG JUMPER',text:'Choose your game mode!',buttons:[['PLAY LEVEL ADVENTURE','primary',()=>startGame('level')],['MATH MODE','secondary',()=>showOverlay('mathSetup')],['BOSS FIGHT','secondary',()=>startGame('boss')],['ROBOT RACE','secondary',()=>startGame('race')],['INFINITE EXPLORE','secondary',()=>startGame('infinite')],['MULTIPLAYER','secondary',()=>showMultiplayerScreen()],['🐸 FROG NAME','secondary',()=>showFrogName()],['🛠️ LEVEL CREATOR','secondary',()=>showCreator()],['🎄 CHRISTMAS SONG','secondary',()=>showChristmasSong()],['COIN SHOP','ghost',()=>showShop()],['ACHIEVEMENTS','ghost',()=>showAchievements()],['HOW TO PLAY','ghost',()=>showOverlay('help')]]},
       mathSetup:{emoji:'🧮',title:'MATH MODE',text:'Choose your math. At every portal, answer two questions in 40 seconds. One correct answer opens the portal.',buttons:[...mathOperations.map(op=>[op,'secondary',()=>{mathOperation=op;startGame('math');}]),['BACK TO MENU','ghost',returnToMenu]]},
       mathQuestion:{emoji:'🧮',title:options.title,text:options.text,buttons:options.buttons},
       mathRetry:{emoji:'🐸',title:'TRY THE PORTAL AGAIN',text:options.text,buttons:[['TRY AGAIN','primary',beginMathQuiz],['MAIN MENU','ghost',returnToMenu]]},
@@ -2230,6 +2300,7 @@
     setControllerModeEditing(false);
     modeInput.addEventListener('blur',()=>setControllerModeEditing(false));
     if(typeof prefill.name==='string')nameInput.value=prefill.name.slice(0,16)||'Frog';
+    else if(getFrogName())nameInput.value=getFrogName();
     if(['level','race','boss','infinite'].includes(prefill.mode))modeInput.value=prefill.mode;
     codeInput.removeAttribute('maxlength');
     codeInput.placeholder='ABC234';
@@ -2248,7 +2319,7 @@
       return multiplayerAttemptId;
     };
     createButton.addEventListener('click',async()=>{
-      const name=nameInput.value.trim().slice(0,16)||'Frog';const mode=modeInput.value;
+      const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode=modeInput.value;
       const attemptId=beginAttempt();const controller=multiplayerRequestController;
       status.textContent='Creating your room...';
       try{
@@ -2258,7 +2329,7 @@
       }catch(error){if(attemptId===multiplayerAttemptId)fail(error.message||'Could not create the room.');}
     });
     joinButton.addEventListener('click',async()=>{
-      const name=nameInput.value.trim().slice(0,16)||'Frog';const mode=modeInput.value;const code=normalizeRoomCode(codeInput.value);
+      const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode=modeInput.value;const code=normalizeRoomCode(codeInput.value);
       if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code)){status.textContent='Enter a valid 6-character room code.';return;}
       const attemptId=beginAttempt();
       status.textContent='Joining room '+code+'...';
