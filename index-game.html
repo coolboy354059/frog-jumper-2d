@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — Visit counter: the game sends one quiet POST /visit ping per open and the worker counts total + per-day opens in Cloudflare KV (read back with GET /visits), so real visit analytics exist from now on. -->
 <!-- CHANGE LOG: 2026-12-13 — FROG NAME: a persistent player name (menu 🐸 FROG NAME, saved as frogJumperName) replaces the temp multiplayer name — the multiplayer screen prefills it and creating/joining a room saves it. The coin wallet now mirrors to the cloud under your frog name (worker /profile API in KV): on load the balance merges max(local, cloud) so coins follow your name across devices and are never lost, and changes sync every 15s and on tab hide/close. The level publish author also defaults to your frog name. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
@@ -1893,6 +1894,9 @@
   document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState === 'hidden') syncCoinsToCloud(); });
   window.addEventListener('beforeunload', ()=>{ syncCoinsToCloud(); });
   loadCloudCoins();
+  // Visit counter (2026-12-13): one quiet ping per game open; the worker
+  // counts total + per-day opens in KV (GET /visits reads them back).
+  try{ fetch(MULTIPLAYER_API + '/visit', {method:'POST', keepalive:true}).catch(()=>{}); }catch(_){}
   function showFrogName(){
     const current = getFrogName();
     state = 'frogName'; syncPauseControl(); overlay.hidden = false;
