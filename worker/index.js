@@ -73,6 +73,57 @@ async function readJsonObject(request) {
   return body !== null && typeof body === "object" && !Array.isArray(body) ? body : null;
 }
 
+// ===== Creator levels (Cloudflare KV storage, binding LEVELS) =====
+// Levels are a 24x15 grid string (15 rows of block codes 0-7) plus optional
+// trigger programs. Published levels live under "level:<id>"; a newest-first
+// index of {id,name,author,createdAt} lives under "levels:index" so the
+// in-game level finder needs only one read.
+const LEVEL_ACTIONS = new Set(["bounce", "coin", "door", "sound", "points"]);
+const LEVEL_INDEX_KEY = "levels:index";
+const MAX_LEVELS_INDEX = 100;
+
+function cleanLevelText(value, max, fallback) {
+  return String(value || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, max) || fallback;
+}
+function cleanLevelGrid(value) {
+  if (typeof value !== "string") return null;
+  const rows = value.split("\n");
+  if (rows.length !== 15) return null;
+  for (const row of rows) {
+    if (!/^[0-7]{24}$/.test(row)) return null;
+  }
+  if (!value.includes("5")) return null; // a level needs a goal flag
+  return rows.join("\n");
+}
+function cleanLevelPrograms(value) {
+  const out = {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [key, actions] of Object.entries(value)) {
+    const m = /^(\d{1,2}),(\d{1,2})$/.exec(key);
+    if (!m) continue;
+    const r = Number(m[1]), c = Number(m[2]);
+    if (r < 0 || r > 14 || c < 0 || c > 23) continue;
+    if (!Array.isArray(actions)) continue;
+    const cleaned = actions.filter(a => LEVEL_ACTIONS.has(a)).slice(0, 6);
+    if (cleaned.length) out[r + "," + c] = cleaned;
+  }
+  return out;
+}
+function makeLevelId() {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const rand = Array.from(bytes, byte => ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length]).join("");
+  return Date.now().toString(36) + "-" + rand;
+}
+async function readLevelIndex(env) {
+  const raw = await env.LEVELS.get(LEVEL_INDEX_KEY);
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -81,6 +132,44 @@ export default {
     if (!allowedOrigin(request, env)) return json({ error: "This game origin is not allowed." }, 403, headers);
     if (url.pathname === "/health" && request.method === "GET") {
       return json({ ok: true, service: "frog-jumper-multiplayer", maxPlayers: MAX_PLAYERS }, 200, headers);
+    }
+
+    if (url.pathname === "/levels" && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Level storage is not set up yet." }, 503, headers);
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON level." }, 400, headers);
+      const grid = cleanLevelGrid(body.g);
+      if (!grid) return json({ error: "That level data is not valid. A level needs 15 rows of blocks and a goal flag." }, 400, headers);
+      const level = {
+        id: makeLevelId(),
+        name: cleanLevelText(body.name, 24, "My Level"),
+        author: cleanLevelText(body.author, 16, "Anonymous"),
+        g: grid,
+        p: cleanLevelPrograms(body.p),
+        createdAt: Date.now(),
+      };
+      await env.LEVELS.put("level:" + level.id, JSON.stringify(level));
+      const index = await readLevelIndex(env);
+      index.unshift({ id: level.id, name: level.name, author: level.author, createdAt: level.createdAt });
+      await env.LEVELS.put(LEVEL_INDEX_KEY, JSON.stringify(index.slice(0, MAX_LEVELS_INDEX)));
+      return json({ id: level.id }, 201, headers);
+    }
+
+    if (url.pathname === "/levels" && request.method === "GET") {
+      if (!env.LEVELS) return json({ levels: [] }, 200, headers);
+      return json({ levels: await readLevelIndex(env) }, 200, headers);
+    }
+
+    const levelMatch = /^\/levels\/([a-z0-9-]{4,32})$/i.exec(url.pathname);
+    if (levelMatch && request.method === "GET") {
+      if (!env.LEVELS) return json({ error: "Level storage is not set up yet." }, 503, headers);
+      const raw = await env.LEVELS.get("level:" + levelMatch[1]);
+      if (!raw) return json({ error: "Level not found." }, 404, headers);
+      try {
+        return json(JSON.parse(raw), 200, headers);
+      } catch {
+        return json({ error: "Level data is broken." }, 500, headers);
+      }
     }
 
     if (url.pathname === "/crash" && request.method === "POST") {
