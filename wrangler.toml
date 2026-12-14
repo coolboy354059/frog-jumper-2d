@@ -6,6 +6,10 @@ compatibility_date = "2026-11-06"
 name = "ROOMS"
 class_name = "FrogRoom"
 
+[[kv_namespaces]]
+binding = "LEVELS"
+id = "8363e873d2f543c6bd7f7004174d5048"
+
 [[migrations]]
 tag = "v1"
 
