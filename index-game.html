@@ -18,6 +18,7 @@
 <!-- CHANGE LOG: 2026-12-12 — Christmas update: gentle falling snow over the menu and gameplay, a Santa hat on the red starter frog, and a festive Merry Christmas banner with a holiday-colored title on the main menu. -->
 <!-- CHANGE LOG: 2026-12-12 — Christmas update part 2: Santa in his sleigh, pulled by two reindeer, now flies across the upper sky behind the gameplay every so often, and the snowfall flakes are bigger, brighter and more numerous so the snow reads clearly. -->
 <!-- CHANGE LOG: 2026-12-13 — Add a CHRISTMAS SONG button to the main menu that plays the Frog Jumper Christmas song video (Suno version 2, picked by Teo) in an overlay. -->
+<!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR visuals now match the main game (Teo's screenshot): Froggy Fields sky and two-layer hills, a water band with ripples along the bottom, the Christmas snowfall, and normal blocks drawn as the game's platforms (dirt body, grass + pale trim dashes only on top of a stack) so rows of blocks read as long grassy platforms. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR now draws the frog with the player's own equipped skin and hat (reuses the main drawPlayer with a temporary player/camera swap) instead of always the red starter frog. -->
@@ -130,11 +131,11 @@
   .bar-square{width:38px;height:38px;display:block;border:5px solid #ed171f;border-radius:3px}
   .bar-exit{font-size:40px;line-height:1;font-weight:500}
   .controls{display:none;flex:1;justify-content:space-between;align-items:center;gap:12px;margin:0;user-select:none;-webkit-user-select:none;touch-action:none}
-  .joystick{position:relative;width:68px;height:68px;flex:0 0 68px;border:2px solid #ffffff9c;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffffff55,#163b49cc 72%);box-shadow:inset 0 3px 10px #0004,0 5px 14px #0003;touch-action:none}
+  .joystick{position:relative;width:88px;height:88px;flex:0 0 88px;border:2px solid #ffffff9c;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ffffff55,#163b49cc 72%);box-shadow:inset 0 3px 10px #0004,0 5px 14px #0003;touch-action:none}
   .joystick::before,.joystick::after{content:"";position:absolute;background:#ffffff35;pointer-events:none}
   .joystick::before{width:1px;height:80%;left:50%;top:10%}.joystick::after{height:1px;width:80%;top:50%;left:10%}
-  .stick-knob{position:absolute;left:50%;top:50%;width:30px;height:30px;border-radius:50%;transform:translate(-50%,-50%);background:linear-gradient(145deg,#faffff,#a9c6d0);border:2px solid #ffffffd9;box-shadow:0 3px 8px #0005;pointer-events:none}
-  .control{appearance:none;border:2px solid #ffffffc9;background:linear-gradient(180deg,#d9ff7d,#91d94e);color:#203b0b;border-radius:50%;width:64px;height:64px;flex:0 0 64px;font-size:25px;font-weight:1000;box-shadow:inset 0 -5px #0002,0 6px 14px #0004;touch-action:none}
+  .stick-knob{position:absolute;left:50%;top:50%;width:38px;height:38px;border-radius:50%;transform:translate(-50%,-50%);background:linear-gradient(145deg,#faffff,#a9c6d0);border:2px solid #ffffffd9;box-shadow:0 3px 8px #0005;pointer-events:none}
+  .control{appearance:none;border:2px solid #ffffffc9;background:linear-gradient(180deg,#d9ff7d,#91d94e);color:#203b0b;border-radius:50%;width:88px;height:88px;flex:0 0 88px;font-size:32px;font-weight:1000;box-shadow:inset 0 -5px #0002,0 6px 14px #0004;touch-action:none}
   .control.pause{width:46px;height:46px;flex:0 0 46px;border-radius:14px;background:linear-gradient(180deg,#e7f2f7,#afc7d1);color:#163746;font-size:19px}
   .stage-hud{position:absolute;top:10px;inset-inline:10px;z-index:4;display:grid;justify-items:end;gap:6px;pointer-events:none}
   .boss-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:7px;pointer-events:auto}
@@ -374,6 +375,12 @@
   }
   const touchControlsAvailable = !!((window.matchMedia && window.matchMedia('(any-pointer: coarse)').matches) || (navigator && navigator.maxTouchPoints > 0));
   if (touchControlsAvailable) document.documentElement.classList.add('touch-device');
+  // Mobile assist (2026-12-13): touch players get a higher jump and wider
+  // coyote-time / jump-buffer windows — thumbs are less precise than keys.
+  // Keyboard and gamepad physics stay exactly as they were.
+  const JUMP_VEL = touchControlsAvailable ? -712 : -655;
+  const COYOTE_TIME = touchControlsAvailable ? 0.16 : 0.105;
+  const JUMP_BUFFER_TIME = touchControlsAvailable ? 0.22 : 0.14;
 
   const LEVELS = [
     {name:'Froggy Fields', subtitle:'Warm up those frog legs!', sky:['#76d9ff','#d7f8ff'], hills:'#93df9d', far:'#b5efaa', ground:'#8a5b39', grass:'#59cf56', trim:'#c6ff83', accent:'#ffd65c', bottom:'#d3f9c8', enemies:[], movers:[], platforms:[[0,515,270],[320,460,135],[515,405,130],[705,450,140],[900,380,130],[1090,435,140],[1290,370,135],[1490,435,150],[1710,505,430]]},
@@ -1008,9 +1015,9 @@
         }
       }
     }
-    if(f.onGround) f.coyote = 0.105; else f.coyote = Math.max(0,f.coyote-dt);
+    if(f.onGround) f.coyote = COYOTE_TIME; else f.coyote = Math.max(0,f.coyote-dt);
     if(f.jumpBuffer>0 && (f.onGround || f.coyote>0)){
-      f.vy = -655; f.onGround = false; f.coyote = 0; f.jumpBuffer = 0; f.y -= 1;
+      f.vy = JUMP_VEL; f.onGround = false; f.coyote = 0; f.jumpBuffer = 0; f.y -= 1;
     }
     // Standing on a trigger block runs its snap-block program.
     if(f.onGround && supportCode===6 && supportKey) creatorActivateTrigger(supportKey);
@@ -1244,7 +1251,7 @@
   canvas.addEventListener('contextmenu',e=>{ if(creatorActive()) e.preventDefault(); });
   document.addEventListener('keydown',e=>{
     if(state==='creatorPlay' && creatorFrog){
-      if((e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW') && !e.repeat) creatorFrog.jumpBuffer = 0.14;
+      if((e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW') && !e.repeat) creatorFrog.jumpBuffer = JUMP_BUFFER_TIME;
       else if(e.code==='KeyR' && !e.repeat) startCreatorPlay();
       else if(e.code==='Escape'){ e.preventDefault(); backToCreatorEditor(); }
     }
@@ -1523,7 +1530,7 @@
   }
   creatorHoldButton(creatorTouchLeft,'◀',()=>{ creatorTouch.left = true; },()=>{ creatorTouch.left = false; });
   creatorHoldButton(creatorTouchLeft,'▶',()=>{ creatorTouch.right = true; },()=>{ creatorTouch.right = false; });
-  creatorHoldButton(creatorTouchBar,'⬆',()=>{ if(creatorFrog) creatorFrog.jumpBuffer = 0.14; },()=>{});
+  creatorHoldButton(creatorTouchBar,'⬆',()=>{ if(creatorFrog) creatorFrog.jumpBuffer = JUMP_BUFFER_TIME; },()=>{});
 
   const creatorProgramPanel = creatorMakeBar('position:absolute;bottom:10px;left:50%;transform:translateX(-50%);z-index:7;display:none;width:min(94%,560px);padding:12px 14px;border-radius:16px;border:1px solid rgba(255,255,255,.16);background:linear-gradient(180deg,rgba(24,62,72,.97),rgba(8,22,29,.97));box-shadow:0 20px 50px rgba(0,0,0,.4);text-align:center;');
   const creatorProgramTitle = document.createElement('div');
@@ -2349,7 +2356,7 @@
     const label='ROOM '+multiplayerRoomCode+'  '+count+'/10';
     if(roomHud.textContent!==label)roomHud.textContent=label;
   }
-  function requestJump(pointer=null){if(state!=='playing'||!player)return;player.jumpBuffer=0.14;player.jumpRequestPointer=pointer;}
+  function requestJump(pointer=null){if(state!=='playing'||!player)return;player.jumpBuffer=JUMP_BUFFER_TIME;player.jumpRequestPointer=pointer;}
   function hurt(){
     if(player.invulnerable>0)return;
     if(Number.isFinite(lives)){
@@ -2553,9 +2560,9 @@
     player.wasOnGround=player.onGround;
     resolvePlatformLanding(player,previousBottom,player.standingOn);
     if(player.onGround&&!player.wasOnGround)recordPlatformLanding(player.standingOn);
-    if(player.onGround) player.coyote=.105; else player.coyote=Math.max(0,player.coyote-dt);
+    if(player.onGround) player.coyote=COYOTE_TIME; else player.coyote=Math.max(0,player.coyote-dt);
     if(player.jumpBuffer>0 && (player.onGround || player.coyote>0)){
-      player.vy=-655;player.onGround=false;player.standingOn=null;player.coyote=0;player.jumpBuffer=0;player.y-=1;
+      player.vy=JUMP_VEL;player.onGround=false;player.standingOn=null;player.coyote=0;player.jumpBuffer=0;player.y-=1;
       awardAchievement('first_jump');
       particles.push(...makeBurst(player.x+player.w/2,player.y+player.h, '#c9ff67',4));
     }
