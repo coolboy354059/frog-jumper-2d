@@ -203,8 +203,43 @@ export default {
       return json(profile, 200, headers);
     }
 
-    const profileMatch = /^\/profile\/(.+)$/.exec(url.pathname);
-    if (profileMatch && request.method === "GET") {
+    // ===== Visit counter: the game pings POST /visit once per open; counts
+    // live in KV under "visits" as {total, days: {"YYYY-MM-DD": n}} (UTC
+    // days, pruned to the last 30). GET /visits reads them back.
+    if (url.pathname === "/visit" && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Visit storage is not set up yet." }, 503, headers);
+      let data = { total: 0, days: {} };
+      const rawVisits = await env.LEVELS.get("visits");
+      if (rawVisits) {
+        try {
+          const parsed = JSON.parse(rawVisits);
+          if (parsed && Number.isSafeInteger(parsed.total) && parsed.days && typeof parsed.days === "object") data = parsed;
+        } catch { /* start fresh from a broken record */ }
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      data.total += 1;
+      data.days[today] = (Number.isSafeInteger(data.days[today]) ? data.days[today] : 0) + 1;
+      const dayKeys = Object.keys(data.days).sort();
+      while (dayKeys.length > 30) delete data.days[dayKeys.shift()];
+      await env.LEVELS.put("visits", JSON.stringify(data));
+      return json({ total: data.total, today: data.days[today] }, 200, headers);
+    }
+
+    if (url.pathname === "/visits" && request.method === "GET") {
+      if (!env.LEVELS) return json({ error: "Visit storage is not set up yet." }, 503, headers);
+      const rawVisits = await env.LEVELS.get("visits");
+      let data = { total: 0, days: {} };
+      if (rawVisits) {
+        try {
+          const parsed = JSON.parse(rawVisits);
+          if (parsed && Number.isSafeInteger(parsed.total) && parsed.days && typeof parsed.days === "object") data = parsed;
+        } catch { /* report zeros for a broken record */ }
+      }
+      const today = new Date().toISOString().slice(0, 10);
+      return json({ total: data.total, today: data.days[today] || 0, days: data.days }, 200, headers);
+    }
+
+    const profileMatch = /^\/profile\/(.+)$/.exec(url.pathname);    if (profileMatch && request.method === "GET") {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
       let wanted = "";
       try { wanted = decodeURIComponent(profileMatch[1]).replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH); } catch { wanted = ""; }
