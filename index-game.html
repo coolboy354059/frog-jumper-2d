@@ -21,6 +21,7 @@
 <!-- CHANGE LOG: 2026-12-13 — Visit counter: the game sends one quiet POST /visit ping per open and the worker counts total + per-day opens in Cloudflare KV (read back with GET /visits), so real visit analytics exist from now on. -->
 <!-- CHANGE LOG: 2026-12-13 — FROG NAME: a persistent player name (menu 🐸 FROG NAME, saved as frogJumperName) replaces the temp multiplayer name — the multiplayer screen prefills it and creating/joining a room saves it. The coin wallet now mirrors to the cloud under your frog name (worker /profile API in KV): on load the balance merges max(local, cloud) so coins follow your name across devices and are never lost, and changes sync every 15s and on tab hide/close. The level publish author also defaults to your frog name. -->
 <!-- CHANGE LOG: 2026-12-14 — FROG NAME v2: the cloud profile now saves EVERYTHING under your frog name — coins, owned + equipped skins/hats, and achievements — with loss-proof merges (max coins/counters, union of owned items). A 4-digit PIN (set in the 🐸 FROG NAME screen) locks a name: the worker stores only a SHA-256 hash and locked profiles refuse reads/writes without the PIN. Worker /profile POST+GET upgraded to match. -->
+<!-- CHANGE LOG: 2026-12-14 — PIN blocklist (Teo's rule): weak PINs can never be set — repeated digits (0000, 1111, 2222, ..., 9999) and the sequences 1234 / 4321 are rejected in the FROG NAME screen and by the worker. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
@@ -1968,6 +1969,7 @@
       if(!name){ msg.textContent = 'Type a name first!'; return; }
       const pinInput = document.getElementById('frog-pin-input').value.trim();
       if(pinInput && !/^\d{4}$/.test(pinInput)){ msg.textContent = 'PIN must be exactly 4 digits!'; return; }
+      if(pinInput && (/^(\d)\1{3}$/.test(pinInput) || pinInput === '1234' || pinInput === '4321')){ msg.textContent = 'That PIN is too easy to guess — pick another one!'; return; }
       if(pinInput) setFrogPin(pinInput);
       msg.textContent = 'Saving…';
       try{
