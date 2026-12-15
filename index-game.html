@@ -22,6 +22,8 @@
 <!-- CHANGE LOG: 2026-12-13 — FROG NAME: a persistent player name (menu 🐸 FROG NAME, saved as frogJumperName) replaces the temp multiplayer name — the multiplayer screen prefills it and creating/joining a room saves it. The coin wallet now mirrors to the cloud under your frog name (worker /profile API in KV): on load the balance merges max(local, cloud) so coins follow your name across devices and are never lost, and changes sync every 15s and on tab hide/close. The level publish author also defaults to your frog name. -->
 <!-- CHANGE LOG: 2026-12-14 — FROG NAME v2: the cloud profile now saves EVERYTHING under your frog name — coins, owned + equipped skins/hats, and achievements — with loss-proof merges (max coins/counters, union of owned items). A 4-digit PIN (set in the 🐸 FROG NAME screen) locks a name: the worker stores only a SHA-256 hash and locked profiles refuse reads/writes without the PIN. Worker /profile POST+GET upgraded to match. -->
 <!-- CHANGE LOG: 2026-12-14 — PIN blocklist (Teo's rule): weak PINs can never be set — repeated digits (0000, 1111, 2222, ..., 9999) and the sequences 1234 / 4321 are rejected in the FROG NAME screen and by the worker. -->
+<!-- CHANGE LOG: 2026-12-14 — PIN input placeholder no longer suggests "e.g. 1234" (a blocked PIN); it shows dots instead. -->
+<!-- CHANGE LOG: 2026-12-14 — OWNER POWERS: the frog name coolboy354059, verified by its PIN at room join, gets a 👑 OWNER button in multiplayer rooms — kick, name-ban, and IP-ban players, view the ban list, and unban. The worker checks bans on every join and the owner can never be banned. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
@@ -259,6 +261,7 @@
           <button type="button" class="boss-tool" id="boss-skip" title="Skip This Level power-up">⏭ SKIP LEVEL</button>
         </div>
         <div class="room-hud" id="room-hud" hidden></div>
+        <button type="button" class="room-hud" id="owner-button" hidden>👑 OWNER</button>
       </div>
       <div class="overlay" id="overlay" tabindex="-1"></div>
     </div>
@@ -291,9 +294,11 @@
   let multiplayerLastPosition = '';
   let multiplayerClock = null;
   let multiplayerConnected = false;
+  let multiplayerIsOwner = false;
   let roomInfiniteProgress = null;
   const stage = document.getElementById('stage');
   const roomHud = document.getElementById('room-hud');
+  const ownerButton = document.getElementById('owner-button');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     overlay.hidden = false;
@@ -2425,7 +2430,7 @@
     multiplayerLastPosition='';
     window.clearTimeout(multiplayerRequestTimer);multiplayerRequestTimer=0;
     if(multiplayerRequestController){multiplayerRequestController.abort();multiplayerRequestController=null;}
-    const socket=multiplayerSocket;multiplayerSocket=null;multiplayerConnected=false;
+    const socket=multiplayerSocket;multiplayerSocket=null;multiplayerConnected=false;multiplayerIsOwner=false;
     multiplayerRoomCode='';multiplayerPlayerId='';multiplayerPlayers.clear();
     drawMultiplayerHud();
     if(socket){try{socket.close(1000,'Left the room');}catch(_){}}
@@ -2435,7 +2440,7 @@
     const controller=multiplayerRequestController||new AbortController();
     multiplayerRequestController=controller;
     const skin=equippedSkin,hat=equippedHat;
-    const response=await fetch(MULTIPLAYER_API+'/api/rooms/'+code+'/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,mode,skin,hat}),signal:controller.signal});
+    const response=await fetch(MULTIPLAYER_API+'/api/rooms/'+code+'/join',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,mode,skin,hat,pin:getFrogPin()}),signal:controller.signal});
     const ticket=await response.json();
     if(attemptId!==multiplayerAttemptId||controller.signal.aborted)return;
     if(!response.ok)throw new Error(ticket.error||'Could not join the room.');
@@ -2461,10 +2466,12 @@
           multiplayerClock=message.roomElapsedMs-performance.now();
         }
         multiplayerPlayerId=message.playerId;
+        multiplayerIsOwner=message.owner===true;
         multiplayerPlayers=new Map((message.players||[]).filter(p=>p.id!==multiplayerPlayerId).map(p=>[p.id,p]));
       }else if(message.type==='player-joined'||message.type==='player-updated'||message.type==='player-moved'){
         if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
       }else if(message.type==='player-left'){multiplayerPlayers.delete(message.playerId);}
+      else if(message.type==='kicked'){kickedByOwner(message.reason);}
     });
     const handleConnectionFailure=()=>{
       if(connectionOpened||attemptId!==multiplayerAttemptId||multiplayerSocket!==socket)return;
@@ -2482,6 +2489,54 @@
     socket.addEventListener('error',handleConnectionFailure);
   }
   function leaveMultiplayerRoom(){cancelMultiplayerAttempt();}
+  // ===== Owner moderation (2026-12-14): when the server verifies this
+  // client as the owner (frog name + PIN), a 👑 OWNER button appears in
+  // rooms. From it the owner can kick, name-ban, or IP-ban players, and
+  // lift bans. The server double-checks ownership on every action.
+  function kickedByOwner(reason){
+    const name=getFrogName();
+    cancelMultiplayerAttempt();
+    showMultiplayerScreen({name});
+    const status=overlay.querySelector('#mp-status');
+    if(status)status.textContent='🚫 '+(reason||'You were removed by the game owner.');
+  }
+  function sendOwnerAction(action,targetId){
+    if(!multiplayerSocket||multiplayerSocket.readyState!==WebSocket.OPEN)return;
+    try{multiplayerSocket.send(JSON.stringify({type:'admin',action,targetId}));}catch(_){}
+    multiplayerPlayers.delete(targetId);
+    window.setTimeout(()=>{if(state==='ownerPanel')showOwnerPanel();},350);
+  }
+  async function ownerApi(path,options={}){
+    const response=await fetch(MULTIPLAYER_API+path,options);
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||'Owner request failed.');
+    return result;
+  }
+  function showOwnerPanel(){
+    if(!multiplayerIsOwner)return;
+    state='ownerPanel';syncPauseControl();syncBossTools();overlay.hidden=false;
+    const players=[...multiplayerPlayers.values()];
+    let rows=players.length?players.map(p=>'<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;background:#071d27;border:1px solid #ffffff33;border-radius:10px;padding:10px;margin:8px 0"><span style="font-weight:800">'+(p.owner?'👑 ':'')+esc(p.name)+'</span><span style="display:flex;gap:6px;flex-wrap:wrap"><button type="button" class="action secondary" data-owner-action="kick" data-target="'+esc(p.id)+'">KICK</button><button type="button" class="action secondary" data-owner-action="ban-name" data-target="'+esc(p.id)+'">BAN NAME</button><button type="button" class="action secondary" data-owner-action="ban-ip" data-target="'+esc(p.id)+'">IP BAN</button></span></div>').join(''):'<p>No other frogs in this room right now.</p>';
+    overlay.innerHTML='<div class="overlay-card"><div class="big-frog" aria-hidden="true">👑</div><h2>OWNER PANEL</h2><p>Room '+esc(multiplayerRoomCode)+' — you are the boss frog. Bans block rejoining ANY room.</p><h3 style="margin:16px 0 4px">PLAYERS HERE</h3>'+rows+'<h3 style="margin:18px 0 4px">BANNED</h3><div id="owner-bans"><p>Loading bans...</p></div><div class="button-row"><button type="button" class="action primary" id="owner-back">BACK TO GAME</button></div></div>';
+    overlay.querySelector('#owner-back').addEventListener('click',()=>{overlay.hidden=true;state='playing';syncPauseControl();canvas.focus();});
+    overlay.onclick=event=>{
+      const button=event.target.closest('[data-owner-action]');
+      if(button)sendOwnerAction(button.dataset.ownerAction,button.dataset.target);
+    };
+    const bansBox=overlay.querySelector('#owner-bans');
+    ownerApi('/bans?name='+encodeURIComponent(getFrogName())+'&pin='+encodeURIComponent(getFrogPin())).then(result=>{
+      if(state!=='ownerPanel'||!bansBox.isConnected)return;
+      const bans=result.bans||[];
+      bansBox.innerHTML=bans.length?bans.map(b=>'<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;background:#071d27;border:1px solid #ffffff33;border-radius:10px;padding:10px;margin:8px 0"><span>'+(b.kind==='ip'?'🌐 IP ban':'🏷️ Name ban')+': <b>'+esc(b.name||'')+'</b></span><button type="button" class="action ghost" data-unban="'+esc(b.key)+'">UNBAN</button></div>').join(''):'<p>Nobody is banned. Nice and quiet.</p>';
+      bansBox.querySelectorAll('[data-unban]').forEach(button=>button.addEventListener('click',async()=>{
+        button.disabled=true;
+        try{await ownerApi('/unban',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:getFrogName(),pin:getFrogPin(),key:button.dataset.unban})});showOwnerPanel();}
+        catch(error){button.disabled=false;button.textContent='FAILED — TAP TO RETRY';}
+      }));
+    }).catch(()=>{if(bansBox.isConnected)bansBox.innerHTML='<p>Could not load the ban list.</p>';});
+    activateOverlayDialog(overlay.querySelector('#owner-back'));
+  }
+  ownerButton.addEventListener('click',()=>{if(multiplayerConnected&&multiplayerIsOwner)showOwnerPanel();});
   function sendMultiplayerCosmetics(){
     if(!multiplayerSocket||multiplayerSocket.readyState!==WebSocket.OPEN)return;
     try{multiplayerSocket.send(JSON.stringify({type:'cosmetics',skin:equippedSkin,hat:equippedHat}));}catch(_){}
@@ -2511,7 +2566,7 @@
       }finally{
         player=previousPlayer;equippedSkin=previousSkin;equippedHat=previousHat;
       }
-      ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='center';const label=String(other.name||'Frog').slice(0,16);
+      ctx.save();ctx.font='bold 12px system-ui';ctx.textAlign='center';const label=(other.owner?'👑 ':'')+String(other.name||'Frog').slice(0,16);
       const labelWidth=Math.min(W-16,ctx.measureText(label).width+14);
       roundedRect(Math.max(8,Math.min(W-labelWidth-8,x+PLAYER_W/2-labelWidth/2)),Math.max(8,y-31),labelWidth,20,7,'#102b36eF','#ffffff55');
       ctx.fillStyle='#fff';ctx.fillText(label,Math.max(labelWidth/2+8,Math.min(W-labelWidth/2-8,x+PLAYER_W/2)),Math.max(22,y-17));ctx.restore();
@@ -2519,6 +2574,7 @@
   }
   function drawMultiplayerHud(){
     roomHud.hidden=!multiplayerConnected;
+    ownerButton.hidden=!(multiplayerConnected&&multiplayerIsOwner);
     if(!multiplayerConnected)return;
     const count=multiplayerPlayers.size+(multiplayerConnected?1:0);
     const label='ROOM '+multiplayerRoomCode+'  '+count+'/10';
