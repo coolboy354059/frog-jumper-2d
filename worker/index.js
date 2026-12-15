@@ -53,7 +53,9 @@ function corsHeaders(request, env) {
   const allowed = (env.ALLOWED_ORIGINS || "https://coolboy354059.github.io").split(",").map(v => v.trim());
   const headers = {
     "access-control-allow-methods": "GET,POST,OPTIONS",
-    "access-control-allow-headers": "content-type",
+    // x-frog-pin must be listed or browsers block the PIN-header fetches
+    // (profile load + owner ban list) at the CORS preflight (2026-12-15).
+    "access-control-allow-headers": "content-type, x-frog-pin",
     "access-control-max-age": "86400",
     "vary": "Origin",
   };
