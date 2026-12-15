@@ -172,11 +172,61 @@ export default {
       }
     }
 
-    // ===== Frog Name profiles: the persistent name owns the coin wallet =====
-    // Stored in the same KV namespace under "profile:<lowercase name>" as
-    // {name, coins, updatedAt}. Writes are last-writer-wins by client
-    // timestamp so a stale tab cannot rewind a newer balance; the client
-    // merges with max(local, cloud) on load so coins are never lost.
+    // ===== Frog Name profiles v2 (2026-12-14): the persistent name owns the
+    // WHOLE save — coins, shop (owned + equipped skins/hats) and
+    // achievements — and an optional 4-digit PIN locks the name. Profiles
+    // live in the same KV namespace under "profile:<lowercase name>" as
+    // {name, coins, shop, achievements, pinHash, updatedAt}. The PIN is
+    // never stored raw: pinHash is the SHA-256 hex of
+    // "frogjumper:<lowercase name>:<pin>". Once a profile has a PIN, reads
+    // and writes must present it. Writes are last-writer-wins by client
+    // timestamp so a stale tab cannot rewind a newer save; the client
+    // merges (max coins, union of owned items) so nothing is ever lost.
+    async function frogPinHash(name, pin) {
+      const data = new TextEncoder().encode("frogjumper:" + name.toLowerCase() + ":" + pin);
+      const digest = await crypto.subtle.digest("SHA-256", data);
+      return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    }
+    function cleanPin(value) {
+      const pin = String(value == null ? "" : value);
+      return /^\d{4}$/.test(pin) ? pin : "";
+    }
+    function cleanShopSave(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const ids = (list, cap) => Array.isArray(list)
+        ? [...new Set(list.filter((v) => typeof v === "string" && /^[a-z0-9_-]{1,32}$/i.test(v)))].slice(0, cap)
+        : [];
+      const one = (v) => (typeof v === "string" && /^[a-z0-9_-]{1,32}$/i.test(v) ? v : "");
+      return {
+        ownedSkins: ids(value.ownedSkins, 80),
+        ownedHats: ids(value.ownedHats, 40),
+        equippedSkin: one(value.equippedSkin) || "red",
+        equippedHat: one(value.equippedHat) || "none",
+      };
+    }
+    function cleanAchievementSave(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const known = ["first_jump", "coin_collector", "platform_hopper", "platform_master", "halloween_explorer"];
+      const num = (v) => (Number.isSafeInteger(v) && v >= 0 && v <= 100000000 ? v : 0);
+      return {
+        earned: Array.isArray(value.earned) ? [...new Set(value.earned.filter((id) => known.includes(id)))] : [],
+        coinsCollected: num(value.coinsCollected),
+        platformsLanded: num(value.platformsLanded),
+        visitedPlatforms: Array.isArray(value.visitedPlatforms)
+          ? [...new Set(value.visitedPlatforms.filter((id) => typeof id === "string" && id.length <= 120))].slice(0, 100)
+          : [],
+      };
+    }
+    function publicProfile(profile) {
+      return {
+        name: profile.name,
+        coins: profile.coins,
+        shop: profile.shop || null,
+        achievements: profile.achievements || null,
+        pinSet: Boolean(profile.pinHash),
+        updatedAt: profile.updatedAt,
+      };
+    }
     if (url.pathname === "/profile" && request.method === "POST") {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
       const body = await readJsonObject(request);
@@ -187,20 +237,42 @@ export default {
       if (!Number.isSafeInteger(coins) || coins < 0 || coins > 100000000) {
         return json({ error: "Coin balance is not valid." }, 400, headers);
       }
+      const shop = body.shop === undefined ? undefined : cleanShopSave(body.shop);
+      if (body.shop !== undefined && !shop) return json({ error: "Shop save is not valid." }, 400, headers);
+      const achievements = body.achievements === undefined ? undefined : cleanAchievementSave(body.achievements);
+      if (body.achievements !== undefined && !achievements) return json({ error: "Achievement save is not valid." }, 400, headers);
+      const pin = cleanPin(body.pin);
+      const newPin = cleanPin(body.newPin);
+      if ((body.pin !== undefined && body.pin !== "" && !pin) || (body.newPin !== undefined && body.newPin !== "" && !newPin)) {
+        return json({ error: "PIN must be exactly 4 digits." }, 400, headers);
+      }
       const ts = Number.isSafeInteger(Number(body.ts)) && Number(body.ts) > 0 ? Number(body.ts) : Date.now();
       const key = "profile:" + rawName.toLowerCase();
+      let existing = null;
       const existingRaw = await env.LEVELS.get(key);
-      if (existingRaw) {
-        try {
-          const existing = JSON.parse(existingRaw);
-          if (Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
-            return json({ name: existing.name, coins: existing.coins, stale: true }, 200, headers);
-          }
-        } catch { /* fall through and overwrite the broken record */ }
+      if (existingRaw) { try { existing = JSON.parse(existingRaw); } catch { existing = null; } }
+      // PIN gate: a locked profile only accepts writes that present its PIN.
+      if (existing && existing.pinHash) {
+        if (!pin || (await frogPinHash(rawName, pin)) !== existing.pinHash) {
+          return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
+        }
       }
-      const profile = { name: rawName, coins, updatedAt: ts };
+      if (existing && Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
+        return json({ ...publicProfile(existing), stale: true }, 200, headers);
+      }
+      const profile = {
+        name: rawName,
+        coins,
+        shop: shop !== undefined ? shop : (existing ? existing.shop || null : null),
+        achievements: achievements !== undefined ? achievements : (existing ? existing.achievements || null : null),
+        pinHash: existing && existing.pinHash ? existing.pinHash : null,
+        updatedAt: ts,
+      };
+      // Setting the PIN is allowed on an unlocked profile, or on a locked
+      // one when the current PIN was presented above (change-PIN case).
+      if (newPin) profile.pinHash = await frogPinHash(rawName, newPin);
       await env.LEVELS.put(key, JSON.stringify(profile));
-      return json(profile, 200, headers);
+      return json(publicProfile(profile), 200, headers);
     }
 
     // ===== Visit counter: the game pings POST /visit once per open; counts
@@ -239,7 +311,8 @@ export default {
       return json({ total: data.total, today: data.days[today] || 0, days: data.days }, 200, headers);
     }
 
-    const profileMatch = /^\/profile\/(.+)$/.exec(url.pathname);    if (profileMatch && request.method === "GET") {
+    const profileMatch = /^\/profile\/(.+)$/.exec(url.pathname);
+    if (profileMatch && request.method === "GET") {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
       let wanted = "";
       try { wanted = decodeURIComponent(profileMatch[1]).replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH); } catch { wanted = ""; }
@@ -248,7 +321,14 @@ export default {
       if (!raw) return json({ name: wanted, coins: null }, 404, headers);
       try {
         const profile = JSON.parse(raw);
-        return json({ name: profile.name, coins: profile.coins, updatedAt: profile.updatedAt }, 200, headers);
+        // PIN gate: a locked profile only gives its save to the PIN owner.
+        if (profile.pinHash) {
+          const pin = cleanPin(url.searchParams.get("pin"));
+          if (!pin || (await frogPinHash(wanted, pin)) !== profile.pinHash) {
+            return json({ name: profile.name, pinRequired: true, pinSet: true }, 403, headers);
+          }
+        }
+        return json(publicProfile(profile), 200, headers);
       } catch {
         return json({ error: "Profile data is broken." }, 500, headers);
       }
