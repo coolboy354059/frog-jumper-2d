@@ -24,6 +24,7 @@
 <!-- CHANGE LOG: 2026-12-14 — PIN blocklist (Teo's rule): weak PINs can never be set — repeated digits (0000, 1111, 2222, ..., 9999) and the sequences 1234 / 4321 are rejected in the FROG NAME screen and by the worker. -->
 <!-- CHANGE LOG: 2026-12-14 — PIN input placeholder no longer suggests "e.g. 1234" (a blocked PIN); it shows dots instead. -->
 <!-- CHANGE LOG: 2026-12-14 — OWNER POWERS: the frog name coolboy354059, verified by its PIN at room join, gets a 👑 OWNER button in multiplayer rooms — kick, name-ban, and IP-ban players, view the ban list, and unban. The worker checks bans on every join and the owner can never be banned. -->
+<!-- CHANGE LOG: 2026-12-14 — Security fixes: wrong-PIN tries now lock a name+network out for 10 minutes after 8 fails (brute-force block), the owner name coolboy354059 can no longer be impersonated in rooms or level publishing without its PIN, and PINs travel in a request header instead of the web address. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
@@ -1392,7 +1393,7 @@
       try{ localStorage.setItem('frogJumperCreatorAuthor', authorName); }catch(_){}
       ev.target.disabled = true; msg.textContent = 'Publishing…';
       try{
-        const res = await fetch(MULTIPLAYER_API + '/levels', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, author:authorName, g:creatorGridToString(creatorGrid), p:creatorCopyPrograms(creatorPrograms)})});
+        const res = await fetch(MULTIPLAYER_API + '/levels', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, author:authorName, pin:getFrogPin(), g:creatorGridToString(creatorGrid), p:creatorCopyPrograms(creatorPrograms)})});
         const data = await res.json().catch(()=>({}));
         if(!res.ok) throw new Error(data.error || 'Publish failed.');
         creatorCurrentName = name;
@@ -1930,7 +1931,7 @@
     if(!name) return;
     try{
       const pin = getFrogPin();
-      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name) + (pin ? '?pin=' + encodeURIComponent(pin) : ''));
+      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name), pin ? {headers:{'x-frog-pin':pin}} : undefined);
       if(res.status === 403){
         cloudPinBlocked = true; // this name is PIN-locked and our PIN is missing or wrong
       } else if(res.ok){
@@ -2524,7 +2525,7 @@
       if(button)sendOwnerAction(button.dataset.ownerAction,button.dataset.target);
     };
     const bansBox=overlay.querySelector('#owner-bans');
-    ownerApi('/bans?name='+encodeURIComponent(getFrogName())+'&pin='+encodeURIComponent(getFrogPin())).then(result=>{
+    ownerApi('/bans?name='+encodeURIComponent(getFrogName()), {headers:{'x-frog-pin':getFrogPin()}}).then(result=>{
       if(state!=='ownerPanel'||!bansBox.isConnected)return;
       const bans=result.bans||[];
       bansBox.innerHTML=bans.length?bans.map(b=>'<div style="display:flex;align-items:center;gap:8px;justify-content:space-between;background:#071d27;border:1px solid #ffffff33;border-radius:10px;padding:10px;margin:8px 0"><span>'+(b.kind==='ip'?'🌐 IP ban':'🏷️ Name ban')+': <b>'+esc(b.name||'')+'</b></span><button type="button" class="action ghost" data-unban="'+esc(b.key)+'">UNBAN</button></div>').join(''):'<p>Nobody is banned. Nice and quiet.</p>';
