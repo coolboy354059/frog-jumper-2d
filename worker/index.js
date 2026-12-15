@@ -78,6 +78,52 @@ async function readJsonObject(request) {
 // trigger programs. Published levels live under "level:<id>"; a newest-first
 // index of {id,name,author,createdAt} lives under "levels:index" so the
 // in-game level finder needs only one read.
+// ===== Owner + bans (2026-12-14): the frog name coolboy354059 is the game
+// owner. Ownership is proven with the frog-name PIN: the profile's stored
+// PIN hash (see /profile) decides. Bans live in the LEVELS KV namespace:
+// "ban:name:<lowercase name>" and "ban:ip:<sha256 of the ip>" records plus
+// a "bans:index" list for the owner's panel. The owner can never be banned.
+const OWNER_NAME = "coolboy354059";
+async function hashFrogPin(name, pin) {
+  const data = new TextEncoder().encode("frogjumper:" + name.toLowerCase() + ":" + pin);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function validPinFormat(value) {
+  return typeof value === "string" && /^\d{4}$/.test(value);
+}
+async function ipBanHash(ip) {
+  const data = new TextEncoder().encode("frogjumper-ip:" + String(ip || "unknown"));
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function isOwnerRequest(env, name, pin) {
+  if (!env.LEVELS || !name || name.toLowerCase() !== OWNER_NAME || !validPinFormat(pin)) return false;
+  const raw = await env.LEVELS.get("profile:" + OWNER_NAME);
+  if (!raw) return false;
+  try {
+    const profile = JSON.parse(raw);
+    return Boolean(profile.pinHash) && (await hashFrogPin(OWNER_NAME, pin)) === profile.pinHash;
+  } catch { return false; }
+}
+async function readBanIndex(env) {
+  try {
+    const parsed = JSON.parse(await env.LEVELS.get("bans:index"));
+    return Array.isArray(parsed) ? parsed : [];
+  } catch { return []; }
+}
+async function writeBan(env, entry) {
+  await env.LEVELS.put(entry.key, JSON.stringify({ by: OWNER_NAME, at: entry.at, name: entry.name || "" }));
+  const index = (await readBanIndex(env)).filter((e) => e.key !== entry.key);
+  index.push({ kind: entry.kind, key: entry.key, name: entry.name || "", at: entry.at });
+  await env.LEVELS.put("bans:index", JSON.stringify(index.slice(-200)));
+}
+async function removeBan(env, key) {
+  await env.LEVELS.delete(key);
+  const index = (await readBanIndex(env)).filter((e) => e.key !== key);
+  await env.LEVELS.put("bans:index", JSON.stringify(index));
+}
+
 const LEVEL_ACTIONS = new Set(["bounce", "coin", "door", "sound", "points"]);
 const LEVEL_INDEX_KEY = "levels:index";
 const MAX_LEVELS_INDEX = 100;
@@ -342,6 +388,32 @@ export default {
       }
     }
 
+    // ===== Owner ban list (2026-12-14): only the PIN-verified owner can
+    // read the ban list or lift a ban. In-game bans are placed from the
+    // room's WebSocket admin messages; these endpoints power the panel.
+    if (url.pathname === "/bans" && request.method === "GET") {
+      if (!env.LEVELS) return json({ error: "Ban storage is not set up yet." }, 503, headers);
+      const name = String(url.searchParams.get("name") || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      if (!(await isOwnerRequest(env, name, url.searchParams.get("pin") || ""))) {
+        return json({ error: "Owner PIN required." }, 403, headers);
+      }
+      return json({ bans: await readBanIndex(env) }, 200, headers);
+    }
+
+    if (url.pathname === "/unban" && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Ban storage is not set up yet." }, 503, headers);
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object." }, 400, headers);
+      const name = String(body.name || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      if (!(await isOwnerRequest(env, name, String(body.pin || "")))) {
+        return json({ error: "Owner PIN required." }, 403, headers);
+      }
+      const key = String(body.key || "");
+      if (!key.startsWith("ban:")) return json({ error: "Ban key is not valid." }, 400, headers);
+      await removeBan(env, key);
+      return json({ ok: true, bans: await readBanIndex(env) }, 200, headers);
+    }
+
     if (url.pathname === "/crash" && request.method === "POST") {
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object describing the crash." }, 400, headers);
@@ -522,9 +594,21 @@ export class FrogRoom {
       if (body.mode !== this.roomMode) {
         return json({ error: "This room is for " + this.roomMode + ". Choose the same game mode to join." }, 409);
       }
+      // Owner + ban gate (2026-12-14): the owner proves who he is with his
+      // frog-name PIN and can never be banned; everyone else is checked
+      // against the name and IP ban lists before getting a ticket.
+      const ip = String(body.ip || "unknown").slice(0, 64);
+      const owner = await isOwnerRequest(this.env, name, typeof body.pin === "string" ? body.pin : "");
+      if (!owner && this.env.LEVELS) {
+        if (await this.env.LEVELS.get("ban:name:" + name.toLowerCase())) {
+          return json({ error: "This frog name is banned from multiplayer." }, 403);
+        }
+        if (await this.env.LEVELS.get("ban:ip:" + (await ipBanHash(ip)))) {
+          return json({ error: "You are banned from multiplayer." }, 403);
+        }
+      }
       // Rate-limit joins per IP so one client cannot grab every reservation
       // with fake tickets and block the whole room.
-      const ip = String(body.ip || "unknown").slice(0, 64);
       const now = Date.now();
       const logKey = "joinip:" + ip;
       const recent = ((await this.ctx.storage.get(logKey)) || []).filter(t => now - t < JOIN_RATE_WINDOW_MS);
@@ -545,7 +629,7 @@ export class FrogRoom {
       }
       const token = crypto.randomUUID();
       await this.ctx.storage.put("ticket:" + token, {
-        name, mode: this.roomMode, skin: cleanSkin(body.skin), hat: cleanHat(body.hat), ip,
+        name, mode: this.roomMode, skin: cleanSkin(body.skin), hat: cleanHat(body.hat), ip, owner,
         createdAt: Date.now(), expiresAt: Date.now() + TICKET_TTL_MS,
       });
       // Two joins at the same moment can both pass the first count, so count
@@ -584,6 +668,8 @@ export class FrogRoom {
         mode: ticket.mode,
         skin: cleanSkin(ticket.skin),
         hat: cleanHat(ticket.hat),
+        ip: ticket.ip || "unknown",
+        owner: ticket.owner === true,
         levelIndex: 0,
         x: 54,
         y: 479,
@@ -594,7 +680,7 @@ export class FrogRoom {
       this.ctx.acceptWebSocket(server);
       const players = this.getPlayers();
       server.send(JSON.stringify({
-        type: "welcome", playerId: player.playerId, players, capacity: MAX_PLAYERS,
+        type: "welcome", playerId: player.playerId, players, capacity: MAX_PLAYERS, owner: player.owner === true,
         roomElapsedMs: Math.max(0, Date.now() - this.roomStartedAt),
       }));
       this.broadcast({ type: "player-joined", player: this.publicPlayer(player) }, server);
@@ -606,7 +692,7 @@ export class FrogRoom {
 
   publicPlayer(player) {
     return {
-      id: player.playerId, name: player.name, mode: player.mode,
+      id: player.playerId, name: player.name, mode: player.mode, owner: player.owner === true,
       levelIndex: player.levelIndex, x: player.x, y: player.y, face: player.face,
       skin: cleanSkin(player.skin), hat: cleanHat(player.hat),
     };
@@ -626,13 +712,38 @@ export class FrogRoom {
     }
   }
 
-  webSocketMessage(ws, message) {
+  async webSocketMessage(ws, message) {
     const player = ws.deserializeAttachment();
     if (!player?.joined || typeof message !== "string" || message.length > 1024) return;
     let data;
     try { data = JSON.parse(message); } catch (_) { return; }
     if (!data || typeof data !== "object") return;
-    if (data.type === "cosmetics") {
+    if (data.type === "admin") {
+      // Owner moderation (2026-12-14): only the PIN-verified owner socket
+      // can kick or ban. Ban-name blocks the frog name; ban-ip also blocks
+      // the connection's IP (stored hashed). The owner can never be a target.
+      if (!player.owner) return;
+      const action = String(data.action || "");
+      const targetId = String(data.targetId || "");
+      if (!["kick", "ban-name", "ban-ip"].includes(action) || !targetId || targetId === player.playerId) return;
+      const now = Date.now();
+      if (now - (player.adminAt || 0) < 500) return;
+      player.adminAt = now;
+      ws.serializeAttachment(player);
+      for (const other of this.ctx.getWebSockets()) {
+        const target = other.deserializeAttachment();
+        if (!target?.joined || target.playerId !== targetId || target.owner) continue;
+        if (action !== "kick" && this.env.LEVELS) {
+          await writeBan(this.env, { kind: "name", key: "ban:name:" + target.name.toLowerCase(), name: target.name, at: now });
+          if (action === "ban-ip") {
+            await writeBan(this.env, { kind: "ip", key: "ban:ip:" + (await ipBanHash(target.ip || "unknown")), name: target.name, at: now });
+          }
+        }
+        try { other.send(JSON.stringify({ type: "kicked", reason: action === "kick" ? "You were kicked by the game owner." : "You were banned by the game owner." })); } catch (_) { /* already gone */ }
+        try { other.close(1000, "Removed by owner"); } catch (_) { /* already gone */ }
+        this.broadcast({ type: "player-left", playerId: target.playerId });
+      }
+    } else if (data.type === "cosmetics") {
       const now = Date.now();
       if (now - (player.cosmeticsAt || 0) < 250) return;
       const skin = cleanSkin(data.skin);
