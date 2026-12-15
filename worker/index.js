@@ -97,13 +97,19 @@ async function ipBanHash(ip) {
   const digest = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-async function isOwnerRequest(env, name, pin) {
+async function isOwnerRequest(env, name, pin, ip) {
   if (!env.LEVELS || !name || name.toLowerCase() !== OWNER_NAME || !validPinFormat(pin)) return false;
+  if (ip && (await pinLocked(env, name, ip))) return false;
   const raw = await env.LEVELS.get("profile:" + OWNER_NAME);
   if (!raw) return false;
   try {
     const profile = JSON.parse(raw);
-    return Boolean(profile.pinHash) && (await hashFrogPin(OWNER_NAME, pin)) === profile.pinHash;
+    const ok = Boolean(profile.pinHash) && (await hashFrogPin(OWNER_NAME, pin)) === profile.pinHash;
+    if (ip) {
+      if (ok) await pinRecordSuccess(env, name, ip);
+      else await pinRecordFail(env, name, ip);
+    }
+    return ok;
   } catch { return false; }
 }
 async function readBanIndex(env) {
@@ -123,6 +129,31 @@ async function removeBan(env, key) {
   const index = (await readBanIndex(env)).filter((e) => e.key !== key);
   await env.LEVELS.put("bans:index", JSON.stringify(index));
 }
+
+// PIN brute-force gate (2026-12-14): wrong-PIN tries are counted per
+// name + network in the singleton Durable Object (see /pin-gate below).
+// 8 wrong tries inside 10 minutes locks that name+network out; a correct
+// PIN clears the counter. Keyed by network too, so an attacker locks out
+// only themselves, never the real owner on another connection.
+const PIN_FAIL_WINDOW_MS = 10 * 60 * 1000;
+const PIN_FAIL_MAX = 8;
+async function pinGateCall(env, op, name, ip) {
+  if (!env.ROOMS) return {};
+  try {
+    const gate = env.ROOMS.get(env.ROOMS.idFromName(CRASH_LOG_NAME));
+    const r = await gate.fetch("https://room.internal/pin-gate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ op, name: String(name || "").toLowerCase(), ip: String(ip || "unknown").slice(0, 64) }),
+    });
+    return await r.json().catch(() => ({}));
+  } catch { return {}; }
+}
+async function pinLocked(env, name, ip) {
+  return (await pinGateCall(env, "check", name, ip)).locked === true;
+}
+function pinRecordFail(env, name, ip) { return pinGateCall(env, "fail", name, ip); }
+function pinRecordSuccess(env, name, ip) { return pinGateCall(env, "success", name, ip); }
 
 const LEVEL_ACTIONS = new Set(["bounce", "coin", "door", "sound", "points"]);
 const LEVEL_INDEX_KEY = "levels:index";
@@ -186,10 +217,19 @@ export default {
       if (!body) return json({ error: "Send a JSON level." }, 400, headers);
       const grid = cleanLevelGrid(body.g);
       if (!grid) return json({ error: "That level data is not valid. A level needs 15 rows of blocks and a goal flag." }, 400, headers);
+      const author = cleanLevelText(body.author, 16, "Anonymous");
+      // The owner's name is PIN-locked everywhere (2026-12-14): nobody can
+      // publish a level under coolboy354059 without proving the PIN.
+      if (author.toLowerCase() === OWNER_NAME) {
+        const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+        if (!(await isOwnerRequest(env, author, typeof body.pin === "string" ? body.pin : "", ip))) {
+          return json({ error: "That author name is PIN-locked." }, 403, headers);
+        }
+      }
       const level = {
         id: makeLevelId(),
         name: cleanLevelText(body.name, 24, "My Level"),
-        author: cleanLevelText(body.author, 16, "Anonymous"),
+        author,
         g: grid,
         p: cleanLevelPrograms(body.p),
         createdAt: Date.now(),
@@ -307,9 +347,15 @@ export default {
       if (existingRaw) { try { existing = JSON.parse(existingRaw); } catch { existing = null; } }
       // PIN gate: a locked profile only accepts writes that present its PIN.
       if (existing && existing.pinHash) {
+        const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+        if (await pinLocked(env, rawName, ip)) {
+          return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
+        }
         if (!pin || (await frogPinHash(rawName, pin)) !== existing.pinHash) {
+          if (pin) await pinRecordFail(env, rawName, ip);
           return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
         }
+        await pinRecordSuccess(env, rawName, ip);
       }
       if (existing && Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
         return json({ ...publicProfile(existing), stale: true }, 200, headers);
@@ -376,11 +422,19 @@ export default {
       try {
         const profile = JSON.parse(raw);
         // PIN gate: a locked profile only gives its save to the PIN owner.
+        // The PIN travels in the x-frog-pin header (never the URL); the
+        // ?pin= fallback stays only for older cached game copies.
         if (profile.pinHash) {
-          const pin = cleanPin(url.searchParams.get("pin"));
+          const pin = cleanPin(request.headers.get("x-frog-pin") || url.searchParams.get("pin"));
+          const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+          if (await pinLocked(env, wanted, ip)) {
+            return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
+          }
           if (!pin || (await frogPinHash(wanted, pin)) !== profile.pinHash) {
+            if (pin) await pinRecordFail(env, wanted, ip);
             return json({ name: profile.name, pinRequired: true, pinSet: true }, 403, headers);
           }
+          await pinRecordSuccess(env, wanted, ip);
         }
         return json(publicProfile(profile), 200, headers);
       } catch {
@@ -394,7 +448,8 @@ export default {
     if (url.pathname === "/bans" && request.method === "GET") {
       if (!env.LEVELS) return json({ error: "Ban storage is not set up yet." }, 503, headers);
       const name = String(url.searchParams.get("name") || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
-      if (!(await isOwnerRequest(env, name, url.searchParams.get("pin") || ""))) {
+      const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+      if (!(await isOwnerRequest(env, name, request.headers.get("x-frog-pin") || url.searchParams.get("pin") || "", ip))) {
         return json({ error: "Owner PIN required." }, 403, headers);
       }
       return json({ bans: await readBanIndex(env) }, 200, headers);
@@ -405,7 +460,8 @@ export default {
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object." }, 400, headers);
       const name = String(body.name || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
-      if (!(await isOwnerRequest(env, name, String(body.pin || "")))) {
+      const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+      if (!(await isOwnerRequest(env, name, String(body.pin || ""), ip))) {
         return json({ error: "Owner PIN required." }, 403, headers);
       }
       const key = String(body.key || "");
@@ -559,6 +615,31 @@ export class FrogRoom {
       return json({ ok: true });
     }
 
+    // PIN brute-force gate lives in the singleton instance of this class,
+    // so it is handled before the room-created check below. Wrong-PIN
+    // tries are counted per name + network; see PIN_FAIL_MAX above.
+    if (url.pathname === "/pin-gate" && request.method === "POST") {
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object." }, 400);
+      const key = "pinfail:" + String(body.name || "").toLowerCase().slice(0, 32) + ":" + String(body.ip || "unknown").slice(0, 64);
+      const now = Date.now();
+      const recent = ((await this.ctx.storage.get(key)) || []).filter(t => now - t < PIN_FAIL_WINDOW_MS);
+      if (body.op === "check") {
+        if (recent.length === 0) await this.ctx.storage.delete(key);
+        return json({ locked: recent.length >= PIN_FAIL_MAX });
+      }
+      if (body.op === "fail") {
+        recent.push(now);
+        await this.ctx.storage.put(key, recent.slice(-50));
+        return json({ locked: recent.length >= PIN_FAIL_MAX });
+      }
+      if (body.op === "success") {
+        await this.ctx.storage.delete(key);
+        return json({ locked: false });
+      }
+      return json({ error: "Unknown op." }, 400);
+    }
+
     // Crash log lives in its own singleton instance of this class, so it is
     // handled before the room-created check below.
     if (url.pathname === "/crash" && request.method === "POST") {
@@ -598,7 +679,10 @@ export class FrogRoom {
       // frog-name PIN and can never be banned; everyone else is checked
       // against the name and IP ban lists before getting a ticket.
       const ip = String(body.ip || "unknown").slice(0, 64);
-      const owner = await isOwnerRequest(this.env, name, typeof body.pin === "string" ? body.pin : "");
+      const owner = await isOwnerRequest(this.env, name, typeof body.pin === "string" ? body.pin : "", ip);
+      if (name.toLowerCase() === OWNER_NAME && !owner) {
+        return json({ error: "That frog name is PIN-locked. Open the 🐸 FROG NAME screen and set your PIN first." }, 403);
+      }
       if (!owner && this.env.LEVELS) {
         if (await this.env.LEVELS.get("ban:name:" + name.toLowerCase())) {
           return json({ error: "This frog name is banned from multiplayer." }, 403);
