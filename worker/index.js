@@ -191,6 +191,11 @@ export default {
       const pin = String(value == null ? "" : value);
       return /^\d{4}$/.test(pin) ? pin : "";
     }
+    // Weak PINs can never be set (2026-12-14, Teo's rule): repeated digits
+    // (0000, 2222, 9999, ...) and the straight sequences 1234 / 4321.
+    function isWeakPin(pin) {
+      return /^(\d)\1{3}$/.test(pin) || pin === "1234" || pin === "4321";
+    }
     function cleanShopSave(value) {
       if (!value || typeof value !== "object" || Array.isArray(value)) return null;
       const ids = (list, cap) => Array.isArray(list)
@@ -245,6 +250,9 @@ export default {
       const newPin = cleanPin(body.newPin);
       if ((body.pin !== undefined && body.pin !== "" && !pin) || (body.newPin !== undefined && body.newPin !== "" && !newPin)) {
         return json({ error: "PIN must be exactly 4 digits." }, 400, headers);
+      }
+      if (newPin && isWeakPin(newPin)) {
+        return json({ error: "That PIN is too easy to guess — pick another one." }, 400, headers);
       }
       const ts = Number.isSafeInteger(Number(body.ts)) && Number(body.ts) > 0 ? Number(body.ts) : Date.now();
       const key = "profile:" + rawName.toLowerCase();
