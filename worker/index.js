@@ -99,17 +99,21 @@ async function ipBanHash(ip) {
 }
 async function isOwnerRequest(env, name, pin, ip) {
   if (!env.LEVELS || !name || name.toLowerCase() !== OWNER_NAME || !validPinFormat(pin)) return false;
-  if (ip && (await pinLocked(env, name, ip))) return false;
   const raw = await env.LEVELS.get("profile:" + OWNER_NAME);
   if (!raw) return false;
   try {
     const profile = JSON.parse(raw);
     const ok = Boolean(profile.pinHash) && (await hashFrogPin(OWNER_NAME, pin)) === profile.pinHash;
-    if (ip) {
-      if (ok) await pinRecordSuccess(env, name, ip);
-      else await pinRecordFail(env, name, ip);
+    if (!ip) return ok;
+    if (ok) {
+      // The real owner always gets in, and a correct PIN clears the
+      // brute-force counters (even mid-lockout).
+      await pinRecordSuccess(env, name, ip);
+      return true;
     }
-    return ok;
+    if ((await pinLocked(env, name, ip)) || (await pinNameLocked(env, name, ip))) return false;
+    await pinRecordFail(env, name, ip);
+    return false;
   } catch { return false; }
 }
 async function readBanIndex(env) {
@@ -137,6 +141,10 @@ async function removeBan(env, key) {
 // only themselves, never the real owner on another connection.
 const PIN_FAIL_WINDOW_MS = 10 * 60 * 1000;
 const PIN_FAIL_MAX = 8;
+// Second layer: wrong tries counted across ALL networks for one name.
+// A rotating-network attacker still hits this wall; the real owner is
+// never stopped by it because a correct PIN clears both counters.
+const PIN_NAME_FAIL_MAX = 30;
 async function pinGateCall(env, op, name, ip) {
   if (!env.ROOMS) return {};
   try {
@@ -151,6 +159,9 @@ async function pinGateCall(env, op, name, ip) {
 }
 async function pinLocked(env, name, ip) {
   return (await pinGateCall(env, "check", name, ip)).locked === true;
+}
+async function pinNameLocked(env, name, ip) {
+  return (await pinGateCall(env, "check", name, ip)).nameLocked === true;
 }
 function pinRecordFail(env, name, ip) { return pinGateCall(env, "fail", name, ip); }
 function pinRecordSuccess(env, name, ip) { return pinGateCall(env, "success", name, ip); }
@@ -348,14 +359,15 @@ export default {
       // PIN gate: a locked profile only accepts writes that present its PIN.
       if (existing && existing.pinHash) {
         const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
-        if (await pinLocked(env, rawName, ip)) {
+        const pinOk = pin !== "" && (await frogPinHash(rawName, pin)) === existing.pinHash;
+        if (pinOk) {
+          await pinRecordSuccess(env, rawName, ip);
+        } else if ((await pinLocked(env, rawName, ip)) || (await pinNameLocked(env, rawName, ip))) {
           return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
-        }
-        if (!pin || (await frogPinHash(rawName, pin)) !== existing.pinHash) {
+        } else {
           if (pin) await pinRecordFail(env, rawName, ip);
           return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
         }
-        await pinRecordSuccess(env, rawName, ip);
       }
       if (existing && Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
         return json({ ...publicProfile(existing), stale: true }, 200, headers);
@@ -427,14 +439,15 @@ export default {
         if (profile.pinHash) {
           const pin = cleanPin(request.headers.get("x-frog-pin") || url.searchParams.get("pin"));
           const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
-          if (await pinLocked(env, wanted, ip)) {
+          const pinOk = pin !== "" && (await frogPinHash(wanted, pin)) === profile.pinHash;
+          if (pinOk) {
+            await pinRecordSuccess(env, wanted, ip);
+          } else if ((await pinLocked(env, wanted, ip)) || (await pinNameLocked(env, wanted, ip))) {
             return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
-          }
-          if (!pin || (await frogPinHash(wanted, pin)) !== profile.pinHash) {
+          } else {
             if (pin) await pinRecordFail(env, wanted, ip);
             return json({ name: profile.name, pinRequired: true, pinSet: true }, 403, headers);
           }
-          await pinRecordSuccess(env, wanted, ip);
         }
         return json(publicProfile(profile), 200, headers);
       } catch {
@@ -622,20 +635,26 @@ export class FrogRoom {
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object." }, 400);
       const key = "pinfail:" + String(body.name || "").toLowerCase().slice(0, 32) + ":" + String(body.ip || "unknown").slice(0, 64);
+      const nameKey = "pinfail-name:" + String(body.name || "").toLowerCase().slice(0, 32);
       const now = Date.now();
       const recent = ((await this.ctx.storage.get(key)) || []).filter(t => now - t < PIN_FAIL_WINDOW_MS);
+      const nameRecent = ((await this.ctx.storage.get(nameKey)) || []).filter(t => now - t < PIN_FAIL_WINDOW_MS);
       if (body.op === "check") {
         if (recent.length === 0) await this.ctx.storage.delete(key);
-        return json({ locked: recent.length >= PIN_FAIL_MAX });
+        if (nameRecent.length === 0) await this.ctx.storage.delete(nameKey);
+        return json({ locked: recent.length >= PIN_FAIL_MAX, nameLocked: nameRecent.length >= PIN_NAME_FAIL_MAX });
       }
       if (body.op === "fail") {
         recent.push(now);
+        nameRecent.push(now);
         await this.ctx.storage.put(key, recent.slice(-50));
-        return json({ locked: recent.length >= PIN_FAIL_MAX });
+        await this.ctx.storage.put(nameKey, nameRecent.slice(-100));
+        return json({ locked: recent.length >= PIN_FAIL_MAX, nameLocked: nameRecent.length >= PIN_NAME_FAIL_MAX });
       }
       if (body.op === "success") {
         await this.ctx.storage.delete(key);
-        return json({ locked: false });
+        await this.ctx.storage.delete(nameKey);
+        return json({ locked: false, nameLocked: false });
       }
       return json({ error: "Unknown op." }, 400);
     }
