@@ -25,6 +25,7 @@
 <!-- CHANGE LOG: 2026-12-14 — PIN input placeholder no longer suggests "e.g. 1234" (a blocked PIN); it shows dots instead. -->
 <!-- CHANGE LOG: 2026-12-14 — OWNER POWERS: the frog name coolboy354059, verified by its PIN at room join, gets a 👑 OWNER button in multiplayer rooms — kick, name-ban, and IP-ban players, view the ban list, and unban. The worker checks bans on every join and the owner can never be banned. -->
 <!-- CHANGE LOG: 2026-12-14 — Security fixes: wrong-PIN tries now lock a name+network out for 10 minutes after 8 fails (brute-force block), the owner name coolboy354059 can no longer be impersonated in rooms or level publishing without its PIN, and PINs travel in a request header instead of the web address. -->
+<!-- CHANGE LOG: 2026-12-18 — Boss Fight: Shift (left or right) now also fires, alongside F, the on-screen FIRE button and controller X. Help text and the FIRE button tooltip say so. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL FINDER: levels whose author matches your saved frog name get an ✏️ EDIT button that loads them back into the editor (other people's levels stay play-only). Publishing an edit posts it as the new version. -->
 <!-- CHANGE LOG: 2026-12-13 — Mobile is easier: on touch devices the joystick and jump button grow (68/64px -> 88px, bigger knob), and touch players get a mobile assist — a higher jump (-712 vs -655), longer coyote time (0.16s vs 0.105s) and a wider jump buffer (0.22s vs 0.14s) in both the main game and the Level Creator. Keyboard/gamepad physics are unchanged. -->
 <!-- CHANGE LOG: 2026-12-13 — LEVEL CREATOR goes online: a LEVEL FINDER (🔍 FIND) browses levels stored in Cloudflare KV through the multiplayer worker (GET /levels), and 🌐 PUBLISH uploads the current level (POST /levels, goal block required). Found levels load straight into play mode. Worker gained the /levels API + LEVELS KV binding (frog-jumper-levels namespace); multiplayer rooms are untouched. -->
@@ -257,7 +258,7 @@
       <canvas id="game" width="960" height="600" tabindex="0" role="img" aria-label="Frog Jumper platform game. Use arrow keys to move and space to jump."></canvas>
       <div class="stage-hud">
         <div class="boss-tools" id="boss-tools" hidden aria-label="Boss Fight tools">
-          <button type="button" class="boss-tool fire" id="boss-fire" title="Fire (F or controller X)">🔥 FIRE</button>
+          <button type="button" class="boss-tool fire" id="boss-fire" title="Fire (F / Shift or controller X)">🔥 FIRE</button>
           <button type="button" class="boss-tool" id="boss-speed" title="Go Faster power-up">⚡ GO FASTER</button>
           <button type="button" class="boss-tool" id="boss-skip" title="Skip This Level power-up">⏭ SKIP LEVEL</button>
         </div>
@@ -2307,7 +2308,7 @@
       mathSetup:{emoji:'🧮',title:'MATH MODE',text:'Choose your math. At every portal, answer two questions in 40 seconds. One correct answer opens the portal.',buttons:[...mathOperations.map(op=>[op,'secondary',()=>{mathOperation=op;startGame('math');}]),['BACK TO MENU','ghost',returnToMenu]]},
       mathQuestion:{emoji:'🧮',title:options.title,text:options.text,buttons:options.buttons},
       mathRetry:{emoji:'🐸',title:'TRY THE PORTAL AGAIN',text:options.text,buttons:[['TRY AGAIN','primary',beginMathQuiz],['MAIN MENU','ghost',returnToMenu]]},
-      help:{emoji:'🎮',title:'HOW TO HOP',text:'On phones and tablets, drag the joystick to move and tap the green button to jump. On computers, use ← → or A / D to move, SPACE/W/↑ to jump, P or Esc to pause, and R to restart. Press F to fire in Boss Fight. On an Xbox controller, move with the left stick or D-pad, jump with A, and pause or resume with Menu. In menus, move the focus with the stick or D-pad and choose with A. In Boss Fight, press X to fire, Y for Go Faster once per stage, and B to skip up to three stages per run.',buttons:[['PLAY NOW','primary',()=>startGame('level')],['BACK TO MENU','ghost',()=>showOverlay('menu')]]},
+      help:{emoji:'🎮',title:'HOW TO HOP',text:'On phones and tablets, drag the joystick to move and tap the green button to jump. On computers, use ← → or A / D to move, SPACE/W/↑ to jump, P or Esc to pause, and R to restart. Press F or Shift to fire in Boss Fight. On an Xbox controller, move with the left stick or D-pad, jump with A, and pause or resume with Menu. In menus, move the focus with the stick or D-pad and choose with A. In Boss Fight, press X to fire, Y for Go Faster once per stage, and B to skip up to three stages per run.',buttons:[['PLAY NOW','primary',()=>startGame('level')],['BACK TO MENU','ghost',()=>showOverlay('menu')]]},
       paused:{emoji:'⏸️',title:'PAUSED',text:'Take a breather. Your coins and checkpoint are safe.',buttons:[['▶ RESUME','primary',()=>{state='playing';hideOverlay();clearInputs();canvas.focus({preventScroll:true});}],[gameMode==='infinite'?'RESTART RUN':'RESTART LEVEL','ghost',()=>restartCurrentLevel()],['MENU','ghost',()=>returnToMenu()]]},
       multiplayerDisconnected:{emoji:'📡',title:'MULTIPLAYER CONNECTION LOST',text:'Your connection to room '+String(options.code||'').replace(/[^A-Z0-9]/g,'').slice(0,6)+' was lost. You are no longer connected to other frogs. Try joining again or return to the menu.',buttons:[['BACK TO MULTIPLAYER','primary',()=>showMultiplayerScreen(options)],['MAIN MENU','ghost',()=>returnToMenu()]]},
       saving:{emoji:'🪙',title:'SAVING COINS',text:'Please keep this page open while your coins are saved.',buttons:[]},
@@ -3531,7 +3532,7 @@
     if(useGameControls&&(code==='ArrowLeft'||key==='a')){heldMovementKeys.set(code,'left');keyboardInput.left=true;syncHorizontalInput();}
     if(useGameControls&&(code==='ArrowRight'||key==='d')){heldMovementKeys.set(code,'right');keyboardInput.right=true;syncHorizontalInput();}
     if(useGameControls&&(code==='Space'||code==='ArrowUp'||key==='w')&&!e.repeat)requestJump();
-    if(useGameControls&&key==='f'&&!e.repeat&&gameMode==='boss')shootFire();
+    if(useGameControls&&(key==='f'||code==='ShiftLeft'||code==='ShiftRight')&&!e.repeat&&gameMode==='boss')shootFire();
     if((key==='p'||code==='Escape')&&!e.repeat){if(state==='playing'){clearInputs();showOverlay('paused');}else if(state==='paused'){state='playing';hideOverlay();clearInputs();canvas.focus({preventScroll:true});}}
     if(key==='r'&&!e.repeat&&(useGameControls||['paused','gameover','won','levelComplete','robotWon'].includes(state))){
       if(state==='gameover'||state==='won')restartRun();
