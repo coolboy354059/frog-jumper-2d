@@ -239,6 +239,7 @@
 <!-- CHANGE LOG: 2026-11-01 — Fix 47: Vertically center mobile game menus in the game screen while preserving scrolling when an overlay is taller than the available space. -->
 <!-- CHANGE LOG: 2026-11-01 — Fix 48: Center the mobile game stage and touch-control group in the available screen space, keeping the popup centered over the game. -->
 <!-- CHANGE LOG: 2026-12-26 — Fix #104: Track lifetime coins spent (frogJumperCoinsSpent) and merge cloud saves by earned/spent counters, so coins spent on one device no longer resurrect when a stale device syncs. -->
+<!-- CHANGE LOG: 2026-12-26 — Fix #105: Clearing the PIN box on the Frog Name screen now really removes the PIN (the server clears the lock only when the current PIN checks out); before, a set PIN could never be removed. -->
 <!-- BUG HUNT FIX 1: Restore keyboard focus to the shop item after the shop re-renders following a purchase or equip action. -->
 <!-- BUG HUNT FIX 3: Show a helpful startup message instead of crashing when the browser cannot create a 2D canvas context. -->
 <!-- BUG HUNT FIX 4: Give pop-up screens dialog semantics, move keyboard focus into them, and keep Tab navigation inside the active dialog. -->
@@ -1896,6 +1897,9 @@
     if(!Number.isSafeInteger(amount) || amount <= 0) return;
     try{ window.localStorage.setItem('frogJumperCoinsSpent', String(getCoinsSpent() + amount)); }catch(_){}
   }
+  function clearFrogPin(){
+    try{ window.localStorage.removeItem('frogJumperPin'); }catch(_){}
+  }
   function cloudShopSnapshot(){
     return { ownedSkins: [...shopData.ownedSkins], ownedHats: [...shopData.ownedHats], equippedSkin, equippedHat };
   }
@@ -1991,7 +1995,7 @@
     overlay.innerHTML = '<div class="overlay-card"><div class="big-frog" aria-hidden="true">🐸</div><h2>FROG NAME</h2><p>' +
       (current ? 'Your frog name is <strong>' + esc(current) + '</strong>. It is your name in multiplayer and on your published levels, and your whole save — 🪙 coins, 👕 skins and 🏆 achievements — saves to it in the cloud.' : 'Pick your frog name! It becomes your name in multiplayer, the author on your published levels, and your whole save — 🪙 coins, 👕 skins and 🏆 achievements — saves to it in the cloud, on any device.') +
       '</p><input id="frog-name-input" maxlength="16" value="' + esc(current) + '" autocomplete="nickname" placeholder="e.g. FroggyFan" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
-      '<p style="margin:12px 0 6px">🔒 <strong>4-digit PIN</strong> — locks your name so nobody else can load or overwrite your save. Leave it blank to keep it unlocked.</p>' +
+      '<p style="margin:12px 0 6px">🔒 <strong>4-digit PIN</strong> — locks your name so nobody else can load or overwrite your save. Leave it blank to keep it unlocked; if you already have a PIN, clearing the box removes it.</p>' +
       '<input id="frog-pin-input" maxlength="4" inputmode="numeric" pattern="[0-9]*" value="' + esc(storedPin) + '" autocomplete="off" placeholder="••••" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
       '<p id="frog-name-msg" style="min-height:20px"></p>' +
       '<div class="button-row"><button type="button" class="action primary" id="frog-name-save">SAVE NAME</button><button type="button" class="action ghost" id="frog-name-back">BACK TO MENU</button></div></div>';
@@ -2003,17 +2007,23 @@
       if(pinInput && !/^\d{4}$/.test(pinInput)){ msg.textContent = 'PIN must be exactly 4 digits!'; return; }
       if(pinInput && (/^(\d)\1{3}$/.test(pinInput) || pinInput === '1234' || pinInput === '4321')){ msg.textContent = 'That PIN is too easy to guess — pick another one!'; return; }
       if(pinInput) setFrogPin(pinInput);
+      // The PIN box starts filled with this device's PIN, so an emptied
+      // box means "take my PIN off" (2026-12-26, #105). The current PIN
+      // still travels as `pin` so the server can verify it before
+      // clearing the lock.
+      const removePin = !pinInput && Boolean(storedPin);
       msg.textContent = 'Saving…';
       try{
-        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
+        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, removePin: removePin || undefined, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
         if(res.status === 403){
           msg.textContent = '🔒 That name is locked with a different PIN. Type the right PIN to use it.';
           return;
         }
         if(!res.ok){ msg.textContent = '⚠️ Could not reach the cloud — your name is saved on this device.'; return; }
+        if(removePin) clearFrogPin();
         cloudPinBlocked = false;
         lastCloudSyncJson = '';
-        msg.textContent = '✅ Saved! You are ' + name + (pinInput ? ' and your PIN lock is on 🔒' : '') + '. Loading your cloud save…';
+        msg.textContent = '✅ Saved! You are ' + name + (pinInput ? ' and your PIN lock is on 🔒' : removePin ? ' and your PIN lock is off 🔓' : '') + '. Loading your cloud save…';
         loadCloudProfile();
       }catch(_){
         msg.textContent = '⚠️ Could not reach the cloud — your name is saved on this device.';

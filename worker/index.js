@@ -424,10 +424,12 @@ export default {
       const existingRaw = await env.LEVELS.get(key);
       if (existingRaw) { try { existing = JSON.parse(existingRaw); } catch { existing = null; } }
       // PIN gate: a locked profile only accepts writes that present its PIN.
+      let pinVerified = false;
       if (existing && existing.pinHash) {
         const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
         const pinOk = pin !== "" && (await frogPinHash(rawName, pin)) === existing.pinHash;
         if (pinOk) {
+          pinVerified = true;
           await pinRecordSuccess(env, rawName, ip);
         } else if ((await pinLocked(env, rawName, ip)) || (await pinNameLocked(env, rawName, ip))) {
           return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
@@ -472,6 +474,10 @@ export default {
       // Setting the PIN is allowed on an unlocked profile, or on a locked
       // one when the current PIN was presented above (change-PIN case).
       if (newPin) profile.pinHash = await frogPinHash(rawName, newPin);
+      // Removing the PIN (2026-12-26, fixes #105): only when the current
+      // PIN was verified by the gate above. Until now a blank newPin just
+      // kept the old hash, so a set PIN could never be removed at all.
+      else if (body.removePin === true && pinVerified) profile.pinHash = null;
       await env.LEVELS.put(key, JSON.stringify(profile));
       return json(publicProfile(profile), 200, headers);
     }
