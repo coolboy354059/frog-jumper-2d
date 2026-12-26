@@ -240,6 +240,7 @@
 <!-- CHANGE LOG: 2026-11-01 — Fix 48: Center the mobile game stage and touch-control group in the available screen space, keeping the popup centered over the game. -->
 <!-- CHANGE LOG: 2026-12-26 — Fix #104: Track lifetime coins spent (frogJumperCoinsSpent) and merge cloud saves by earned/spent counters, so coins spent on one device no longer resurrect when a stale device syncs. -->
 <!-- CHANGE LOG: 2026-12-26 — Fix #105: Clearing the PIN box on the Frog Name screen now really removes the PIN (the server clears the lock only when the current PIN checks out); before, a set PIN could never be removed. -->
+<!-- CHANGE LOG: 2026-12-26 — Fix #106: Frog names are truncated by code points so an emoji at the end can no longer be sliced into a lone surrogate that silently broke cloud-save loading. -->
 <!-- BUG HUNT FIX 1: Restore keyboard focus to the shop item after the shop re-renders following a purchase or equip action. -->
 <!-- BUG HUNT FIX 3: Show a helpful startup message instead of crashing when the browser cannot create a 2D canvas context. -->
 <!-- BUG HUNT FIX 4: Give pop-up screens dialog semantics, move keyboard focus into them, and keep Tab navigation inside the active dialog. -->
@@ -1865,7 +1866,11 @@
   // merges loss-proof (max coins, union of owned items, max counters);
   // changes push every 15s and when the tab hides or closes.
   function cleanFrogName(value){
-    return String(value || '').replace(/[<>\u0000-\u001f]/g, '').trim().slice(0, 16);
+    // Truncate by code points, not UTF-16 units (2026-12-26, #106):
+    // slicing units could split an emoji's surrogate pair, and the lone
+    // surrogate left behind made encodeURIComponent throw inside
+    // loadCloudProfile, so the cloud save silently never loaded.
+    return [...String(value || '').replace(/[<>\u0000-\u001f]/g, '').trim()].slice(0, 16).join('');
   }
   function getFrogName(){
     try{ return cleanFrogName(window.localStorage.getItem('frogJumperName') || ''); }catch(_){ return ''; }

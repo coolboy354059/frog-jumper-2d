@@ -68,7 +68,13 @@ function makeCode() {
   return Array.from(bytes, byte => ROOM_CODE_ALPHABET[byte % ROOM_CODE_ALPHABET.length]).join("");
 }
 function cleanName(value) {
-  return String(value || "Frog").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH) || "Frog";
+  return cleanNameText(value) || "Frog";
+}
+// Truncate by code points, not UTF-16 units (2026-12-26, #106): slicing
+// units can split an emoji's surrogate pair and leave a lone surrogate
+// in the stored name, which breaks URL encoding on the client.
+function cleanNameText(value) {
+  return [...String(value || "").replace(/[<>\u0000-\u001f]/g, "").trim()].slice(0, MAX_NAME_LENGTH).join("");
 }
 async function readJsonObject(request) {
   const body = await request.json().catch(() => null);
@@ -398,7 +404,7 @@ export default {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON profile." }, 400, headers);
-      const rawName = String(body.name || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      const rawName = cleanNameText(body.name);
       if (!rawName) return json({ error: "Choose a frog name first." }, 400, headers);
       const coins = Number(body.coins);
       if (!Number.isSafeInteger(coins) || coins < 0 || coins > 100000000) {
@@ -522,7 +528,7 @@ export default {
     if (profileMatch && request.method === "GET") {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
       let wanted = "";
-      try { wanted = decodeURIComponent(profileMatch[1]).replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH); } catch { wanted = ""; }
+      try { wanted = cleanNameText(decodeURIComponent(profileMatch[1])); } catch { wanted = ""; }
       if (!wanted) return json({ error: "Choose a frog name first." }, 400, headers);
       const raw = await env.LEVELS.get("profile:" + wanted.toLowerCase());
       if (!raw) return json({ name: wanted, coins: null }, 404, headers);
@@ -555,7 +561,7 @@ export default {
     // room's WebSocket admin messages; these endpoints power the panel.
     if (url.pathname === "/bans" && request.method === "GET") {
       if (!env.LEVELS) return json({ error: "Ban storage is not set up yet." }, 503, headers);
-      const name = String(url.searchParams.get("name") || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      const name = cleanNameText(url.searchParams.get("name"));
       const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
       if (!(await isOwnerRequest(env, name, request.headers.get("x-frog-pin") || url.searchParams.get("pin") || "", ip))) {
         return json({ error: "Owner PIN required." }, 403, headers);
@@ -567,7 +573,7 @@ export default {
       if (!env.LEVELS) return json({ error: "Ban storage is not set up yet." }, 503, headers);
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object." }, 400, headers);
-      const name = String(body.name || "").replace(/[<>\u0000-\u001f]/g, "").trim().slice(0, MAX_NAME_LENGTH);
+      const name = cleanNameText(body.name);
       const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
       if (!(await isOwnerRequest(env, name, String(body.pin || ""), ip))) {
         return json({ error: "Owner PIN required." }, 403, headers);
