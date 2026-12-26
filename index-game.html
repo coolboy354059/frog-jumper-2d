@@ -241,6 +241,7 @@
 <!-- CHANGE LOG: 2026-12-26 — Fix #104: Track lifetime coins spent (frogJumperCoinsSpent) and merge cloud saves by earned/spent counters, so coins spent on one device no longer resurrect when a stale device syncs. -->
 <!-- CHANGE LOG: 2026-12-26 — Fix #105: Clearing the PIN box on the Frog Name screen now really removes the PIN (the server clears the lock only when the current PIN checks out); before, a set PIN could never be removed. -->
 <!-- CHANGE LOG: 2026-12-26 — Fix #106: Frog names are truncated by code points so an emoji at the end can no longer be sliced into a lone surrogate that silently broke cloud-save loading. -->
+<!-- CHANGE LOG: 2026-12-26 — Fix #107: A stale:true cloud reply is no longer counted as a successful sync; the game merges the newer cloud save and retries, instead of silently dropping local changes. -->
 <!-- BUG HUNT FIX 1: Restore keyboard focus to the shop item after the shop re-renders following a purchase or equip action. -->
 <!-- BUG HUNT FIX 3: Show a helpful startup message instead of crashing when the browser cannot create a 2D canvas context. -->
 <!-- BUG HUNT FIX 4: Give pop-up screens dialog semantics, move keyboard focus into them, and keep Tab navigation inside the active dialog. -->
@@ -1913,6 +1914,30 @@
   }
   let lastCloudSyncJson = '';
   let cloudPinBlocked = false;
+  // Merge a cloud profile into the local save (used by loadCloudProfile
+  // and by the stale-sync path in syncProfileToCloud).
+  function mergeCloudProfile(data){
+    if(!data) return;
+    if(Number.isSafeInteger(data.coins)){
+      // Merge by lifetime counters (2026-12-26, #104): balance =
+      // earned - spent on both sides, taking the max of each counter,
+      // so a purchase made on another device stays spent here instead
+      // of resurrecting, and new earnings still add.
+      const localSpent = getCoinsSpent();
+      const cloudSpent = Number.isSafeInteger(data.coinsSpent) ? data.coinsSpent : 0;
+      const cloudEarned = Number.isSafeInteger(data.coinsEarned) ? data.coinsEarned : data.coins + cloudSpent;
+      const mergedSpent = Math.max(localSpent, cloudSpent);
+      const mergedCoins = Math.max(0, Math.max(walletCoins + localSpent, cloudEarned) - mergedSpent);
+      if(mergedSpent !== localSpent){ try{ window.localStorage.setItem('frogJumperCoinsSpent', String(mergedSpent)); }catch(_){} }
+      if(mergedCoins !== walletCoins){
+        walletCoins = mergedCoins;
+        saveWallet();
+        if(typeof updateHUD === 'function') updateHUD();
+      }
+    }
+    applyCloudShop(data.shop);
+    applyCloudAchievements(data.achievements);
+  }
   async function syncProfileToCloud(){
     const name = getFrogName();
     if(!name || cloudPinBlocked) return;
@@ -1921,7 +1946,18 @@
     if(sentJson === lastCloudSyncJson) return;
     try{
       const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, keepalive:true, body:JSON.stringify(payload)});
-      if(res.ok) lastCloudSyncJson = sentJson;
+      if(res.ok){
+        const data = await res.json().catch(()=>null);
+        if(data && data.stale){
+          // The cloud kept a newer save and did NOT take ours
+          // (2026-12-26, #107): merge what it has and leave the sync
+          // marked dirty, so the next interval retries instead of the
+          // change being silently dropped.
+          mergeCloudProfile(data);
+          return;
+        }
+        lastCloudSyncJson = sentJson;
+      }
       else if(res.status === 403) cloudPinBlocked = true;
     }catch(_){}
   }
@@ -1959,27 +1995,7 @@
         cloudPinBlocked = true; // this name is PIN-locked and our PIN is missing or wrong
       } else if(res.ok){
         const data = await res.json().catch(()=>null);
-        if(data){
-          if(Number.isSafeInteger(data.coins)){
-            // Merge by lifetime counters (2026-12-26, #104): balance =
-            // earned - spent on both sides, taking the max of each
-            // counter, so a purchase made on another device stays spent
-            // here instead of resurrecting, and new earnings still add.
-            const localSpent = getCoinsSpent();
-            const cloudSpent = Number.isSafeInteger(data.coinsSpent) ? data.coinsSpent : 0;
-            const cloudEarned = Number.isSafeInteger(data.coinsEarned) ? data.coinsEarned : data.coins + cloudSpent;
-            const mergedSpent = Math.max(localSpent, cloudSpent);
-            const mergedCoins = Math.max(0, Math.max(walletCoins + localSpent, cloudEarned) - mergedSpent);
-            if(mergedSpent !== localSpent){ try{ window.localStorage.setItem('frogJumperCoinsSpent', String(mergedSpent)); }catch(_){} }
-            if(mergedCoins !== walletCoins){
-              walletCoins = mergedCoins;
-              saveWallet();
-              if(typeof updateHUD === 'function') updateHUD();
-            }
-          }
-          applyCloudShop(data.shop);
-          applyCloudAchievements(data.achievements);
-        }
+        if(data) mergeCloudProfile(data);
       }
     }catch(_){}
     lastCloudSyncJson = '';
@@ -2025,6 +2041,15 @@
           return;
         }
         if(!res.ok){ msg.textContent = '⚠️ Could not reach the cloud — your name is saved on this device.'; return; }
+        const saveData = await res.json().catch(()=>null);
+        if(saveData && saveData.stale){
+          // The cloud has a newer save than this device (#107): the
+          // write was not taken, so merge the cloud save in and say so
+          // instead of claiming success.
+          msg.textContent = '⚠️ The cloud has a newer save than this device — merging it now. Your name is saved on this device.';
+          loadCloudProfile();
+          return;
+        }
         if(removePin) clearFrogPin();
         cloudPinBlocked = false;
         lastCloudSyncJson = '';
