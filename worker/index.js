@@ -174,6 +174,26 @@ async function pinNameLocked(env, name, ip) {
 function pinRecordFail(env, name, ip) { return pinGateCall(env, "fail", name, ip); }
 function pinRecordSuccess(env, name, ip) { return pinGateCall(env, "success", name, ip); }
 
+// Level publish rate limit (2026-12-26, fixes #116): POST /levels used
+// to be ungated, so 101 spam publishes evicted every real level from
+// the 100-entry Finder index. A publisher (counted per network AND per
+// author name, in the singleton gate object like the PIN gate) may
+// publish at most PUBLISH_RATE_MAX levels per PUBLISH_RATE_WINDOW_MS.
+const PUBLISH_RATE_WINDOW_MS = 10 * 60 * 1000;
+const PUBLISH_RATE_MAX = 5;
+async function publishRateLimited(env, ip, author) {
+  if (!env.ROOMS) return false;
+  try {
+    const gate = env.ROOMS.get(env.ROOMS.idFromName(CRASH_LOG_NAME));
+    const r = await gate.fetch("https://room.internal/publish-rate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ip: String(ip || "unknown").slice(0, 64), name: String(author || "").toLowerCase().slice(0, 32) }),
+    });
+    return r.status === 429;
+  } catch { return false; }
+}
+
 const LEVEL_ACTIONS = new Set(["bounce", "coin", "door", "sound", "points"]);
 const LEVEL_INDEX_KEY = "levels:index";
 const MAX_LEVELS_INDEX = 100;
@@ -237,13 +257,16 @@ export default {
       const grid = cleanLevelGrid(body.g);
       if (!grid) return json({ error: "That level data is not valid. A level needs 15 rows of blocks and a goal flag." }, 400, headers);
       const author = cleanLevelText(body.author, 16, "Anonymous");
+      const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
       // The owner's name is PIN-locked everywhere (2026-12-14): nobody can
       // publish a level under coolboy354059 without proving the PIN.
       if (author.toLowerCase() === OWNER_NAME) {
-        const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
         if (!(await isOwnerRequest(env, author, typeof body.pin === "string" ? body.pin : "", ip))) {
           return json({ error: "That author name is PIN-locked." }, 403, headers);
         }
+      }
+      if (await publishRateLimited(env, ip, author)) {
+        return json({ error: "You are publishing too fast. Wait a few minutes and try again." }, 429, headers);
       }
       const level = {
         id: makeLevelId(),
@@ -674,6 +697,28 @@ export class FrogRoom {
         return json({ locked: false, nameLocked: false });
       }
       return json({ error: "Unknown op." }, 400);
+    }
+
+    // Level publish rate gate lives in the singleton instance of this
+    // class, so it is handled before the room-created check below. A
+    // publish counts against BOTH the network and the author name, so
+    // rotating one of them does not reset the limit (#116).
+    if (url.pathname === "/publish-rate" && request.method === "POST") {
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object." }, 400);
+      const now = Date.now();
+      const keys = ["pubrate:ip:" + String(body.ip || "unknown").slice(0, 64), "pubrate:name:" + String(body.name || "").toLowerCase().slice(0, 32)];
+      const windows = [];
+      for (const key of keys) {
+        const recent = ((await this.ctx.storage.get(key)) || []).filter(t => now - t < PUBLISH_RATE_WINDOW_MS);
+        if (recent.length >= PUBLISH_RATE_MAX) return json({ error: "Publishing too fast." }, 429);
+        windows.push([key, recent]);
+      }
+      for (const [key, recent] of windows) {
+        recent.push(now);
+        await this.ctx.storage.put(key, recent.slice(-50));
+      }
+      return json({ ok: true });
     }
 
     // Crash log lives in its own singleton instance of this class, so it is
