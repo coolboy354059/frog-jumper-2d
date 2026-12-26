@@ -147,6 +147,12 @@ const PIN_FAIL_MAX = 8;
 // A rotating-network attacker still hits this wall; the real owner is
 // never stopped by it because a correct PIN clears both counters.
 const PIN_NAME_FAIL_MAX = 30;
+// Profile timestamp trust (2026-12-26, fixes #119): client clocks can be
+// wrong, and anyone can POST a made-up ts. A profile stamp is only trusted
+// up to this far ahead of the server clock; anything further out is
+// clamped (for new writes) or distrusted (for stored stamps), so a
+// far-future stamp can never lock a profile into stale:true forever.
+const MAX_PROFILE_TS_SKEW_MS = 5 * 60 * 1000;
 async function pinGateCall(env, op, name, ip) {
   if (!env.ROOMS) return {};
   try {
@@ -353,7 +359,9 @@ export default {
       if (newPin && isWeakPin(newPin)) {
         return json({ error: "That PIN is too easy to guess — pick another one." }, 400, headers);
       }
-      const ts = Number.isSafeInteger(Number(body.ts)) && Number(body.ts) > 0 ? Number(body.ts) : Date.now();
+      const serverNow = Date.now();
+      let ts = Number.isSafeInteger(Number(body.ts)) && Number(body.ts) > 0 ? Number(body.ts) : serverNow;
+      ts = Math.min(ts, serverNow + MAX_PROFILE_TS_SKEW_MS);
       const key = "profile:" + rawName.toLowerCase();
       let existing = null;
       const existingRaw = await env.LEVELS.get(key);
@@ -371,7 +379,12 @@ export default {
           return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
         }
       }
-      if (existing && Number.isSafeInteger(existing.updatedAt) && ts < existing.updatedAt) {
+      // A stored stamp further than the skew window ahead of the server
+      // clock cannot be a real save time (a fast clock, or the old
+      // brick attack), so it does not get to reject writes: treat it as
+      // no stamp at all and let this write heal the profile (#119/#107).
+      const existingTs = existing && Number.isSafeInteger(existing.updatedAt) && existing.updatedAt <= serverNow + MAX_PROFILE_TS_SKEW_MS ? existing.updatedAt : 0;
+      if (existing && ts < existingTs) {
         return json({ ...publicProfile(existing), stale: true }, 200, headers);
       }
       const profile = {
@@ -380,7 +393,9 @@ export default {
         shop: shop !== undefined ? shop : (existing ? existing.shop || null : null),
         achievements: achievements !== undefined ? achievements : (existing ? existing.achievements || null : null),
         pinHash: existing && existing.pinHash ? existing.pinHash : null,
-        updatedAt: ts,
+        // Store the stamp in server time (never the future), so even a
+        // clamped write cannot reject the next honest write (#119).
+        updatedAt: Math.min(ts, serverNow),
       };
       // Setting the PIN is allowed on an unlocked profile, or on a locked
       // one when the current PIN was presented above (change-PIN case).
