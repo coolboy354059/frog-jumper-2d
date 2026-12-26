@@ -238,6 +238,7 @@
 <!-- CHANGE LOG: 2026-11-01 — Fix 46: Let all game overlays scroll within the game stage on phones, keeping tall menus from being clipped at the top or bottom. -->
 <!-- CHANGE LOG: 2026-11-01 — Fix 47: Vertically center mobile game menus in the game screen while preserving scrolling when an overlay is taller than the available space. -->
 <!-- CHANGE LOG: 2026-11-01 — Fix 48: Center the mobile game stage and touch-control group in the available screen space, keeping the popup centered over the game. -->
+<!-- CHANGE LOG: 2026-12-26 — Fix #104: Track lifetime coins spent (frogJumperCoinsSpent) and merge cloud saves by earned/spent counters, so coins spent on one device no longer resurrect when a stale device syncs. -->
 <!-- BUG HUNT FIX 1: Restore keyboard focus to the shop item after the shop re-renders following a purchase or equip action. -->
 <!-- BUG HUNT FIX 3: Show a helpful startup message instead of crashing when the browser cannot create a 2D canvas context. -->
 <!-- BUG HUNT FIX 4: Give pop-up screens dialog semantics, move keyboard focus into them, and keep Tab navigation inside the active dialog. -->
@@ -1883,6 +1884,18 @@
     if(!/^\d{4}$/.test(pin || '')) return false;
     try{ window.localStorage.setItem('frogJumperPin', pin); return true; }catch(_){ return false; }
   }
+  // Lifetime coins spent in the shop (2026-12-26, #104): the cloud save
+  // tracks earned/spent counters that only grow, so a purchase made on
+  // one device stays spent on every device. The balance alone cannot
+  // tell "earned more" from "never spent", which is how spent coins
+  // used to resurrect when a stale device synced.
+  function getCoinsSpent(){
+    try{ const v = Number(window.localStorage.getItem('frogJumperCoinsSpent')); return Number.isSafeInteger(v) && v > 0 ? v : 0; }catch(_){ return 0; }
+  }
+  function addCoinsSpent(amount){
+    if(!Number.isSafeInteger(amount) || amount <= 0) return;
+    try{ window.localStorage.setItem('frogJumperCoinsSpent', String(getCoinsSpent() + amount)); }catch(_){}
+  }
   function cloudShopSnapshot(){
     return { ownedSkins: [...shopData.ownedSkins], ownedHats: [...shopData.ownedHats], equippedSkin, equippedHat };
   }
@@ -1894,7 +1907,7 @@
   async function syncProfileToCloud(){
     const name = getFrogName();
     if(!name || cloudPinBlocked) return;
-    const payload = { name, pin: getFrogPin(), coins: walletCoins, shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now() };
+    const payload = { name, pin: getFrogPin(), coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now() };
     const sentJson = JSON.stringify([payload.coins, payload.shop, payload.achievements]);
     if(sentJson === lastCloudSyncJson) return;
     try{
@@ -1938,10 +1951,22 @@
       } else if(res.ok){
         const data = await res.json().catch(()=>null);
         if(data){
-          if(Number.isSafeInteger(data.coins) && data.coins > walletCoins){
-            walletCoins = data.coins;
-            saveWallet();
-            if(typeof updateHUD === 'function') updateHUD();
+          if(Number.isSafeInteger(data.coins)){
+            // Merge by lifetime counters (2026-12-26, #104): balance =
+            // earned - spent on both sides, taking the max of each
+            // counter, so a purchase made on another device stays spent
+            // here instead of resurrecting, and new earnings still add.
+            const localSpent = getCoinsSpent();
+            const cloudSpent = Number.isSafeInteger(data.coinsSpent) ? data.coinsSpent : 0;
+            const cloudEarned = Number.isSafeInteger(data.coinsEarned) ? data.coinsEarned : data.coins + cloudSpent;
+            const mergedSpent = Math.max(localSpent, cloudSpent);
+            const mergedCoins = Math.max(0, Math.max(walletCoins + localSpent, cloudEarned) - mergedSpent);
+            if(mergedSpent !== localSpent){ try{ window.localStorage.setItem('frogJumperCoinsSpent', String(mergedSpent)); }catch(_){} }
+            if(mergedCoins !== walletCoins){
+              walletCoins = mergedCoins;
+              saveWallet();
+              if(typeof updateHUD === 'function') updateHUD();
+            }
           }
           applyCloudShop(data.shop);
           applyCloudAchievements(data.achievements);
@@ -1980,7 +2005,7 @@
       if(pinInput) setFrogPin(pinInput);
       msg.textContent = 'Saving…';
       try{
-        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, coins: walletCoins, shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
+        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
         if(res.status === 403){
           msg.textContent = '🔒 That name is locked with a different PIN. Type the right PIN to use it.';
           return;
@@ -2105,6 +2130,7 @@
     if(!saveShopData({...previous,pendingPurchase:{balance:remaining,next}}))return false;
     const debited=writeStoredNumber('frogJumperWalletCoins',remaining);
     saveShopData(debited?next:previous);
+    if(debited)addCoinsSpent(item.price);
     return debited;
   }
 

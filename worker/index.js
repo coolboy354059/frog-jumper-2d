@@ -307,9 +307,11 @@ export default {
     // {name, coins, shop, achievements, pinHash, updatedAt}. The PIN is
     // never stored raw: pinHash is the SHA-256 hex of
     // "frogjumper:<lowercase name>:<pin>". Once a profile has a PIN, reads
-    // and writes must present it. Writes are last-writer-wins by client
-    // timestamp so a stale tab cannot rewind a newer save; the client
-    // merges (max coins, union of owned items) so nothing is ever lost.
+    // and writes must present it. Writes merge into the stored save
+    // (lifetime earned/spent coin counters, union of owned items — see
+    // mergeShopSave below) so a stale tab cannot rewind a newer save or
+    // un-spend a purchase; a write older than the stored save is answered
+    // stale:true and changes nothing.
     async function frogPinHash(name, pin) {
       const data = new TextEncoder().encode("frogjumper:" + name.toLowerCase() + ":" + pin);
       const digest = await crypto.subtle.digest("SHA-256", data);
@@ -350,10 +352,42 @@ export default {
           : [],
       };
     }
+    // Save merging (2026-12-26, fixes #104): a profile write MERGES with
+    // the stored save instead of overwriting it. Coins are tracked as
+    // two lifetime counters that only ever grow — coinsEarned and
+    // coinsSpent — and the balance is earned - spent. Merging takes the
+    // max of each counter, so a stale device can add new earnings but
+    // can never un-spend a purchase, and owned items merge as a union
+    // so a purchase survives another device's older shop list.
+    function mergeShopSave(existingShop, incomingShop) {
+      if (incomingShop === undefined) return existingShop || null;
+      if (!existingShop) return incomingShop;
+      const union = (a, b) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])])];
+      const ownedSkins = union(existingShop.ownedSkins, incomingShop.ownedSkins);
+      const ownedHats = union(existingShop.ownedHats, incomingShop.ownedHats);
+      return {
+        ownedSkins,
+        ownedHats,
+        equippedSkin: ownedSkins.includes(incomingShop.equippedSkin) ? incomingShop.equippedSkin : (existingShop.equippedSkin || "red"),
+        equippedHat: ownedHats.includes(incomingShop.equippedHat) ? incomingShop.equippedHat : (existingShop.equippedHat || "none"),
+      };
+    }
+    function mergeAchievementSave(existingAch, incomingAch) {
+      if (incomingAch === undefined) return existingAch || null;
+      if (!existingAch) return incomingAch;
+      return {
+        earned: [...new Set([...(Array.isArray(existingAch.earned) ? existingAch.earned : []), ...(Array.isArray(incomingAch.earned) ? incomingAch.earned : [])])],
+        coinsCollected: Math.max(existingAch.coinsCollected || 0, incomingAch.coinsCollected || 0),
+        platformsLanded: Math.max(existingAch.platformsLanded || 0, incomingAch.platformsLanded || 0),
+        visitedPlatforms: [...new Set([...(Array.isArray(existingAch.visitedPlatforms) ? existingAch.visitedPlatforms : []), ...(Array.isArray(incomingAch.visitedPlatforms) ? incomingAch.visitedPlatforms : [])])].slice(0, 100),
+      };
+    }
     function publicProfile(profile) {
       return {
         name: profile.name,
         coins: profile.coins,
+        coinsEarned: Number.isSafeInteger(profile.coinsEarned) ? profile.coinsEarned : profile.coins,
+        coinsSpent: Number.isSafeInteger(profile.coinsSpent) ? profile.coinsSpent : 0,
         shop: profile.shop || null,
         achievements: profile.achievements || null,
         pinSet: Boolean(profile.pinHash),
@@ -410,11 +444,26 @@ export default {
       if (existing && ts < existingTs) {
         return json({ ...publicProfile(existing), stale: true }, 200, headers);
       }
+      // Coin counters (#104): the writer's implied lifetime earnings are
+      // its balance + its lifetime spend. Writers that predate the
+      // counters send no coinsSpent; fold them in against the stored
+      // spend so their earnings still count but a stored purchase can
+      // never be un-spent by an old copy either.
+      const inSpentRaw = Number(body.coinsSpent);
+      const inSpent = Number.isSafeInteger(inSpentRaw) && inSpentRaw >= 0 ? Math.min(inSpentRaw, 100000000) : null;
+      const exSpent = existing && Number.isSafeInteger(existing.coinsSpent) ? existing.coinsSpent : 0;
+      const exEarned = existing
+        ? (Number.isSafeInteger(existing.coinsEarned) ? existing.coinsEarned : (Number.isSafeInteger(existing.coins) ? existing.coins : 0) + exSpent)
+        : 0;
+      const mergedSpent = Math.max(exSpent, inSpent === null ? exSpent : inSpent);
+      const mergedEarned = Math.max(exEarned, coins + (inSpent === null ? exSpent : inSpent));
       const profile = {
         name: rawName,
-        coins,
-        shop: shop !== undefined ? shop : (existing ? existing.shop || null : null),
-        achievements: achievements !== undefined ? achievements : (existing ? existing.achievements || null : null),
+        coins: Math.max(0, mergedEarned - mergedSpent),
+        coinsEarned: mergedEarned,
+        coinsSpent: mergedSpent,
+        shop: mergeShopSave(existing ? existing.shop || null : null, shop),
+        achievements: mergeAchievementSave(existing ? existing.achievements || null : null, achievements),
         pinHash: existing && existing.pinHash ? existing.pinHash : null,
         // Store the stamp in server time (never the future), so even a
         // clamped write cannot reject the next honest write (#119).
