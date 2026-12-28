@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP BANNER HINT: the event banner now also tells players to set a frog name to earn the party skin, since the attendance rewards only unlock for named frogs. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP MIDNIGHT MOMENT: in the last minute before local midnight on New Year's Eve a big frog slowly drops down the screen with the seconds counting down (the overlay never blocks taps or clicks), and at midnight confetti and fireworks celebrate with a HAPPY 2027 message for about ten seconds, once per page load. It only ever runs on New Year's Eve / the first ten minutes of Jan 1 local time. A hidden ?frogdrop=test URL option plays a 10-second version any time for checking. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP EVENT BANNER: the main menu now shows a banner for the New Year's Eve live event with a live countdown to the start (Dec 31, 10 PM ET). While the party is on (until 12:45 AM ET) the banner switches to say the event is live, and after that it hides itself completely. Display only — it never changes gameplay, saving, or multiplayer. -->
 <!-- CHANGE LOG: 2026-12-28 — RAM LABEL HONESTY FIX: the LINKED DEVICES hardware line now labels the RAM figure as a browser guess (like '4 GB RAM (browser guess)'). Browsers only report a rounded-down bucket for device memory on purpose, so an 8 GB machine commonly shows 4 — the number is the browser's estimate, never the machine's exact RAM. Display-only change; stored values are unchanged. -->
@@ -133,6 +134,7 @@
   .frog-drop-banner{margin:14px 0 2px;padding:12px 14px;border-radius:14px;border:1px solid rgba(136,223,255,.45);background:linear-gradient(180deg,#173b45,#102b36);box-shadow:inset 0 1px rgba(255,255,255,.15)}
   .frog-drop-banner .fdb-title{font-weight:1000;font-size:15px;line-height:1.35;color:#effff8}
   .frog-drop-banner .fdb-count{margin-top:5px;font-weight:900;font-size:13px;letter-spacing:.06em;color:#88dfff}
+  .frog-drop-banner .fdb-hint{margin-top:5px;font-weight:800;font-size:12.5px;color:#b8d6cc}
   .frog-drop-banner.live{border-color:#ed171f}
   .frog-drop-banner.live .fdb-title{color:#ffd65c}
   .frog-drop-overlay{position:fixed;inset:0;z-index:100000;pointer-events:none;overflow:hidden}
@@ -3902,7 +3904,7 @@
     const banner=document.createElement('div');
     banner.className='frog-drop-banner';
     banner.id='frog-drop-banner';
-    banner.innerHTML='<div class="fdb-title">🐸 THE BIG FROG DROP — New Year\'s Eve · Dec 31 · 10 PM ET 🎆</div><div class="fdb-count"></div>';
+    banner.innerHTML='<div class="fdb-title">🐸 THE BIG FROG DROP — New Year\'s Eve · Dec 31 · 10 PM ET 🎆</div><div class="fdb-count"></div><div class="fdb-hint">Set a 🐸 FROG NAME to earn the party skin!</div>';
     const row=card.querySelector('.button-row');
     if(row)row.before(banner);else card.appendChild(banner);
     updateFrogDropBanner();
