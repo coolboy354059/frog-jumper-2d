@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP STOMP: during the event window only, landing on another player's frog in multiplayer eliminates them (Mario rules): the worker relays a stomp message and the victim respawns at the level start with a toast, while the stomper bounces and gets a crown toast. Remote frogs have no collision in this game, so the stomp is detected geometrically on the falling player's client, mirroring the slime-stomp test. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP ATTENDANCE REWARDS: joining a multiplayer room during the event window with a frog name set grants, once, the Big Frog Drop Guest achievement and the New Year Frog skin (party hat and 2027 glasses, drawn in the usual code-drawn skin style). The skin is grant-only: it appears in the shop so owners can equip it, but it can never be bought. Guests without a frog name earn nothing. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP BANNER HINT: the event banner now also tells players to set a frog name to earn the party skin, since the attendance rewards only unlock for named frogs. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP MIDNIGHT MOMENT: in the last minute before local midnight on New Year's Eve a big frog slowly drops down the screen with the seconds counting down (the overlay never blocks taps or clicks), and at midnight confetti and fireworks celebrate with a HAPPY 2027 message for about ten seconds, once per page load. It only ever runs on New Year's Eve / the first ten minutes of Jan 1 local time. A hidden ?frogdrop=test URL option plays a 10-second version any time for checking. -->
@@ -2812,6 +2813,7 @@
       }else if(message.type==='player-joined'||message.type==='player-updated'||message.type==='player-moved'){
         if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
       }else if(message.type==='player-left'){multiplayerPlayers.delete(message.playerId);}
+      else if(message.type==='stomped'){frogDropGetStomped(message.byName);}
       else if(message.type==='kicked'){kickedByOwner(message.reason);}
     });
     const handleConnectionFailure=()=>{
@@ -3169,6 +3171,9 @@
         else {hurt();if(state!=='playing')return;}
       }
     }
+
+    // Big Frog Drop stomp: during the event, landing on another frog's head eliminates them.
+    if(multiplayerConnected&&frogDropInWindow())checkFrogDropStomp(previousBottom);
 
     if(gameMode==='boss'){updateBossCombat(dt);if(state!=='playing')return;}
 
@@ -3953,6 +3958,48 @@
     if(typeof navigator.locks?.request==='function')navigator.locks.request('frog-jumper-shop-economy',grant).catch(()=>{});
     else grant();
     window.setTimeout(()=>{achievementNotice='🎆 You earned the New Year Frog skin!';achievementNoticeTime=3.2;const ann=document.getElementById('achievement-announcement');if(ann)ann.textContent='You earned the New Year Frog skin!';},1200);
+  }
+  // Stomp (event window only): remote frogs are purely visual in this game —
+  // there is no player-vs-player collision — so the stomp is detected
+  // geometrically on the falling player's client, mirroring the slime-stomp
+  // test. The worker relays it; the victim's client performs the respawn.
+  // One stomp per target per 2 seconds, so one landing can never fire twice.
+  const frogDropStompCooldowns=new Map();
+  function checkFrogDropStomp(previousBottom){
+    if(!player||player.vy<=80)return;
+    const now=performance.now();
+    for(const other of multiplayerPlayers.values()){
+      if(other.mode!==gameMode||other.levelIndex!==levelIndex)continue;
+      if(now-(frogDropStompCooldowns.get(other.id)||0)<2000)continue;
+      if(player.x+player.w-6>other.x&&player.x+6<other.x+PLAYER_W&&previousBottom<=other.y+13&&player.y+player.h>other.y+4){
+        frogDropStompCooldowns.set(other.id,now);
+        player.vy=-425;player.onGround=false;
+        particles.push(...makeBurst(other.x+PLAYER_W/2,other.y,'#ffd65c',13));
+        achievementNotice='You stomped '+String(other.name||'Frog').slice(0,16)+'! 👑';achievementNoticeTime=2.6;
+        const ann=document.getElementById('achievement-announcement');if(ann)ann.textContent=achievementNotice;
+        if(multiplayerSocket&&multiplayerSocket.readyState===WebSocket.OPEN){try{multiplayerSocket.send(JSON.stringify({type:'stomp',targetId:other.id}));}catch(_){}}
+        break;
+      }
+    }
+  }
+  function frogDropGetStomped(byName){
+    if(!frogDropInWindow()||!player||player.invulnerable>0)return;
+    if(gameMode==='infinite'){
+      // Infinite Explore prunes its start away, so respawn at the checkpoint,
+      // exactly like a normal fall but without losing a life.
+      player.x=checkpoint.x;player.y=checkpoint.platformRef?checkpoint.platformRef.y-player.h:checkpoint.y;
+      player.onGround=!!checkpoint.platformRef;player.standingOn=checkpoint.platformRef||null;
+    }else{
+      const start=platforms[0];
+      player.x=54;player.y=start?start.y-PLAYER_H:479;
+      player.onGround=!!start;player.standingOn=start||null;
+      checkpoint={x:player.x,y:player.y,platformRef:start||null};
+    }
+    player.vx=0;player.vy=0;player.jumpBuffer=0;player.coyote=0;player.invulnerable=1.65;
+    cameraX=gameMode==='infinite'?Math.max(0,player.x-W*.34):Math.max(0,Math.min(level.platforms[level.platforms.length-1][0]+level.platforms[level.platforms.length-1][2]-W,player.x-W*.34));
+    particles.push(...makeBurst(player.x+player.w/2,player.y+player.h/2,'#ffffff',12));
+    achievementNotice='💥 You got stomped by '+String(byName||'a frog').slice(0,16)+'!';achievementNoticeTime=2.6;
+    const ann=document.getElementById('achievement-announcement');if(ann)ann.textContent=achievementNotice;
   }
   function ensureFrogDropOverlay(){
     if(frogDropOverlayEl&&frogDropOverlayEl.isConnected)return frogDropOverlayEl;
