@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-27 — FROG NAME DEVICES + FROG JUMPER SECURITY: a frog name can now link trusted devices. Each browser gets its own device identity (frogJumperDevice in localStorage) and sends it on cloud profile calls; once the PIN is proven from a browser, the worker links that device and later syncs on it need no PIN. The 🐸 FROG NAME screen gains a LINKED DEVICES list (label, OS, last IP, linked + last-used dates, THIS DEVICE marker, PIN-gated UNLINK buttons) and a FROG JUMPER SECURITY section for two security questions (set with the PIN; the worker stores only answer hashes). If a linked device's OS changes, syncs pause until one question is answered correctly in the new security-check panel — three wrong answers unlink the device. Worker: devices + security on /profile, new /profile/<name>/devices/unlink and /profile/<name>/security-answer endpoints; owner powers stay PIN-only. -->
 <!-- CHANGE LOG: 2026-12-27 — Change-log cleanup: removed first-name attributions from earlier entries. -->
 <!-- CHANGE LOG: 2026-12-27 — Remove the Christmas update: the Merry Christmas menu banner and holiday title accent, the falling snow (main game and Level Creator), Santa's sleigh flybys, the Santa hat on the red starter frog, and the CHRISTMAS SONG menu button and overlay are all removed. The Snow Frog skin stays in the shop, and the song video file stays in assets, unused. -->
 <!-- CHANGE LOG: 2026-12-12 — Turn OFF maintenance mode: MAINTENANCE_MODE set to false, the game is open again (the redirect block stays in place for next time). -->
@@ -1877,6 +1878,65 @@
   function clearFrogPin(){
     try{ window.localStorage.removeItem('frogJumperPin'); }catch(_){}
   }
+  // Frog Name devices (2026-12-27): this browser owns a device identity
+  // ('frogJumperDevice': {id, secret, label}) that rides along on cloud
+  // profile calls. Once the profile's PIN has been proven from this
+  // browser, the worker links the device, and later syncs here
+  // authenticate with the device secret alone — no PIN typing on this
+  // device again. The secret only ever leaves this browser as the
+  // credential header; the server stores just its hash.
+  function frogDeviceOs(){
+    const ua = navigator.userAgent || '';
+    if(/CrOS/.test(ua)) return 'ChromeOS';
+    if(/Windows/.test(ua)) return 'Windows';
+    if(/Android/.test(ua)) return 'Android';
+    if(/iPhone|iPad|iPod/.test(ua)) return 'iOS';
+    if(/Mac OS X|Macintosh/.test(ua)) return 'Mac';
+    if(/Linux/.test(ua)) return 'Linux';
+    return 'Other';
+  }
+  function frogDeviceLabel(){
+    const ua = navigator.userAgent || '';
+    let browser = 'Browser';
+    if(/Edg\//.test(ua)) browser = 'Edge';
+    else if(/OPR\//.test(ua)) browser = 'Opera';
+    else if(/Firefox\//.test(ua)) browser = 'Firefox';
+    else if(/Chrome\//.test(ua)) browser = 'Chrome';
+    else if(/Safari\//.test(ua)) browser = 'Safari';
+    return browser + ' on ' + frogDeviceOs();
+  }
+  function makeFrogDevice(){
+    const secretBytes = new Uint8Array(16);
+    crypto.getRandomValues(secretBytes);
+    const idBytes = new Uint8Array(8);
+    crypto.getRandomValues(idBytes);
+    const hex = (bytes)=>[...bytes].map(b=>b.toString(16).padStart(2,'0')).join('');
+    const device = { id: 'dev-' + hex(idBytes), secret: hex(secretBytes), label: frogDeviceLabel() };
+    try{ window.localStorage.setItem('frogJumperDevice', JSON.stringify(device)); }catch(_){}
+    return device;
+  }
+  function getFrogDevice(){
+    try{
+      const parsed = JSON.parse(window.localStorage.getItem('frogJumperDevice') || 'null');
+      if(parsed && /^[A-Za-z0-9_-]{8,64}$/.test(parsed.id || '') && /^[0-9a-f]{32}$/.test(parsed.secret || '')) return parsed;
+    }catch(_){}
+    return makeFrogDevice();
+  }
+  // After THIS device is unlinked, its secret is thrown away and a
+  // fresh, unlinked identity is minted, so the browser cannot silently
+  // re-link itself — linking again takes a PIN-proven save.
+  function resetFrogDevice(){
+    try{ window.localStorage.removeItem('frogJumperDevice'); }catch(_){}
+    return makeFrogDevice();
+  }
+  function frogDeviceHeaders(){
+    const device = getFrogDevice();
+    return {
+      'x-frog-device': device.id + ':' + device.secret,
+      'x-frog-device-label': frogDeviceLabel(),
+      'x-frog-device-os': frogDeviceOs()
+    };
+  }
   function cloudShopSnapshot(){
     return { ownedSkins: [...shopData.ownedSkins], ownedHats: [...shopData.ownedHats], equippedSkin, equippedHat };
   }
@@ -1885,6 +1945,16 @@
   }
   let lastCloudSyncJson = '';
   let cloudPinBlocked = false;
+  let cloudDevices = null;
+  let cloudSecurity = null;
+  // Remember the owner-only extras (linked devices, security question
+  // state) from any authenticated profile response, for the FROG NAME
+  // screen's LINKED DEVICES and FROG JUMPER SECURITY sections.
+  function noteCloudAuthData(data){
+    if(!data) return;
+    if(Array.isArray(data.devices)) cloudDevices = data.devices;
+    if(data.security && typeof data.security === 'object') cloudSecurity = data.security;
+  }
   // Merge a cloud profile into the local save (used by loadCloudProfile
   // and by the stale-sync path in syncProfileToCloud).
   function mergeCloudProfile(data){
@@ -1916,9 +1986,10 @@
     const sentJson = JSON.stringify([payload.coins, payload.shop, payload.achievements]);
     if(sentJson === lastCloudSyncJson) return;
     try{
-      const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, keepalive:true, body:JSON.stringify(payload)});
+      const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json', ...(typeof frogDeviceHeaders === 'function' ? frogDeviceHeaders() : {})}, keepalive:true, body:JSON.stringify(payload)});
       if(res.ok){
         const data = await res.json().catch(()=>null);
+        noteCloudAuthData(data);
         if(data && data.stale){
           // The cloud kept a newer save and did NOT take ours
           // (2026-12-26, #107): merge what it has and leave the sync
@@ -1929,7 +2000,11 @@
         }
         lastCloudSyncJson = sentJson;
       }
-      else if(res.status === 403) cloudPinBlocked = true;
+      else if(res.status === 403){
+        const errData = await res.json().catch(()=>null);
+        if(errData && errData.securityCheck && typeof showSecurityCheck === 'function') showSecurityCheck(errData.question);
+        else cloudPinBlocked = true;
+      }
     }catch(_){}
   }
   function applyCloudShop(cloudShop){
@@ -1961,12 +2036,16 @@
     if(!name) return;
     try{
       const pin = getFrogPin();
-      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name), pin ? {headers:{'x-frog-pin':pin}} : undefined);
+      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name), {headers:{...(pin ? {'x-frog-pin':pin} : {}), ...(typeof frogDeviceHeaders === 'function' ? frogDeviceHeaders() : {})}});
       if(res.status === 403){
-        cloudPinBlocked = true; // this name is PIN-locked and our PIN is missing or wrong
+        const errData = await res.json().catch(()=>null);
+        if(errData && errData.securityCheck && typeof showSecurityCheck === 'function') showSecurityCheck(errData.question);
+        else cloudPinBlocked = true; // this name is PIN-locked and our PIN/device proof is missing or wrong
       } else if(res.ok){
+        cloudPinBlocked = false; // the PIN or a linked device proved us — sync is open
         const data = await res.json().catch(()=>null);
-        if(data) mergeCloudProfile(data);
+        if(data){ noteCloudAuthData(data); mergeCloudProfile(data); }
+        if(state === 'frogName' && typeof fillFrogDevices === 'function'){ fillFrogDevices(); fillFrogSecurity(); }
       }
     }catch(_){}
     lastCloudSyncJson = '';
@@ -1979,6 +2058,65 @@
   // Visit counter (2026-12-13): one quiet ping per game open; the worker
   // counts total + per-day opens in KV (GET /visits reads them back).
   try{ fetch(MULTIPLAYER_API + '/visit', {method:'POST', keepalive:true}).catch(()=>{}); }catch(_){}
+  // Frog Jumper Security check (2026-12-27): when a linked device's OS
+  // has changed, the worker refuses syncs until one of the profile's
+  // security questions is answered from that device. This small fixed
+  // panel asks the question; a passed check retries the cloud load,
+  // and three wrong answers (the worker unlinks the device) fall back
+  // to the PIN flow.
+  function showSecurityCheck(question){
+    let panel = document.getElementById('security-check-panel');
+    if(!panel){
+      panel = document.createElement('div');
+      panel.id = 'security-check-panel';
+      panel.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:rgba(3,20,28,.72)';
+      panel.innerHTML = '<div style="max-width:420px;width:92%;background:#0a2e3d;border:1px solid #ffffff44;border-radius:16px;padding:22px;color:#fff;box-shadow:0 18px 50px rgba(0,0,0,.5)">' +
+        '<div style="font-size:34px" aria-hidden="true">🔒</div><h3 style="margin:6px 0">FROG JUMPER SECURITY</h3>' +
+        '<p style="margin:6px 0">This device\'s system changed, so the game is checking it is really you. Answer your security question:</p>' +
+        '<p id="security-check-question" style="font-weight:700;margin:10px 0"></p>' +
+        '<input id="security-check-answer" autocomplete="off" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
+        '<p id="security-check-msg" style="min-height:20px;margin:10px 0"></p>' +
+        '<div class="button-row"><button type="button" class="action primary" id="security-check-submit">ANSWER</button><button type="button" class="action ghost" id="security-check-cancel">NOT NOW</button></div></div>';
+      document.body.appendChild(panel);
+      document.getElementById('security-check-cancel').addEventListener('click', ()=>{ panel.hidden = true; });
+      document.getElementById('security-check-submit').addEventListener('click', submitSecurityAnswer);
+    }
+    panel.querySelector('#security-check-question').textContent = question || 'Security question';
+    panel.querySelector('#security-check-msg').textContent = '';
+    panel.querySelector('#security-check-answer').value = '';
+    panel.hidden = false;
+  }
+  async function submitSecurityAnswer(){
+    const panel = document.getElementById('security-check-panel');
+    if(!panel) return;
+    const msg = panel.querySelector('#security-check-msg');
+    const answer = panel.querySelector('#security-check-answer').value;
+    if(!answer.trim()){ msg.textContent = 'Type your answer first!'; return; }
+    const name = getFrogName();
+    if(!name){ panel.hidden = true; return; }
+    msg.textContent = 'Checking…';
+    try{
+      const device = getFrogDevice();
+      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name) + '/security-answer', {method:'POST', headers:{'content-type':'application/json', ...frogDeviceHeaders()}, body:JSON.stringify({deviceId: device.id, answer})});
+      const data = await res.json().catch(()=>null);
+      if(res.ok && data && data.ok){
+        msg.textContent = '✅ Security check passed!';
+        setTimeout(()=>{ panel.hidden = true; cloudPinBlocked = false; loadCloudProfile(); }, 900);
+      } else if(data && data.unlinked){
+        msg.textContent = '🚫 Device unlinked — enter your PIN to link it again.';
+        cloudPinBlocked = true;
+      } else if(data && Number.isSafeInteger(data.triesLeft)){
+        msg.textContent = '❌ Wrong answer — ' + data.triesLeft + (data.triesLeft === 1 ? ' try' : ' tries') + ' left.';
+      } else if(res.status === 400){
+        msg.textContent = '⏰ That check expired — syncing again…';
+        setTimeout(()=>{ panel.hidden = true; loadCloudProfile(); }, 900);
+      } else {
+        msg.textContent = '⚠️ Could not reach the cloud.';
+      }
+    }catch(_){
+      msg.textContent = '⚠️ Could not reach the cloud.';
+    }
+  }
   function showFrogName(){
     const current = getFrogName();
     const storedPin = getFrogPin();
@@ -1990,7 +2128,8 @@
       '<p style="margin:12px 0 6px">🔒 <strong>4-digit PIN</strong> — locks your name so nobody else can load or overwrite your save. Leave it blank to keep it unlocked; if you already have a PIN, clearing the box removes it.</p>' +
       '<input id="frog-pin-input" maxlength="4" inputmode="numeric" pattern="[0-9]*" value="' + esc(storedPin) + '" autocomplete="off" placeholder="••••" style="width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit">' +
       '<p id="frog-name-msg" style="min-height:20px"></p>' +
-      '<div class="button-row"><button type="button" class="action primary" id="frog-name-save">SAVE NAME</button><button type="button" class="action ghost" id="frog-name-back">BACK TO MENU</button></div></div>';
+      '<div class="button-row"><button type="button" class="action primary" id="frog-name-save">SAVE NAME</button><button type="button" class="action ghost" id="frog-name-back">BACK TO MENU</button></div>' +
+      '<div id="frog-devices"></div><div id="frog-security"></div></div>';
     document.getElementById('frog-name-save').addEventListener('click', async ()=>{
       const msg = document.getElementById('frog-name-msg');
       const name = setFrogName(document.getElementById('frog-name-input').value);
@@ -2006,13 +2145,14 @@
       const removePin = !pinInput && Boolean(storedPin);
       msg.textContent = 'Saving…';
       try{
-        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, removePin: removePin || undefined, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
+        const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json', ...frogDeviceHeaders()}, body:JSON.stringify({name, pin: pinInput || getFrogPin(), newPin: pinInput || undefined, removePin: removePin || undefined, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now()})});
         if(res.status === 403){
           msg.textContent = '🔒 That name is locked with a different PIN. Type the right PIN to use it.';
           return;
         }
         if(!res.ok){ msg.textContent = '⚠️ Could not reach the cloud — your name is saved on this device.'; return; }
         const saveData = await res.json().catch(()=>null);
+        noteCloudAuthData(saveData);
         if(saveData && saveData.stale){
           // The cloud has a newer save than this device (#107): the
           // write was not taken, so merge the cloud save in and say so
@@ -2031,7 +2171,129 @@
       }
     });
     document.getElementById('frog-name-back').addEventListener('click',()=>showOverlay('menu'));
+    fillFrogDevices();
+    fillFrogSecurity();
+    if(cloudDevices === null && current) loadCloudProfile();
     if(typeof activateOverlayDialog==='function') activateOverlayDialog(document.getElementById('frog-name-save'));
+  }
+  // LINKED DEVICES section of the FROG NAME screen (2026-12-27): the
+  // list comes from the last authenticated profile response; unlinking
+  // always needs the PIN (typed in the PIN box above, or this device's
+  // saved one).
+  function fillFrogDevices(){
+    const box = document.getElementById('frog-devices');
+    if(!box) return;
+    const esc = (s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+    const fmtDate = (ts)=>{ if(!Number.isSafeInteger(ts) || ts <= 0) return '—'; try{ return new Date(ts).toLocaleDateString(); }catch(_){ return '—'; } };
+    let inner = '<h3 style="margin:18px 0 6px">📱 LINKED DEVICES</h3>';
+    if(cloudDevices === null){
+      inner += '<p style="margin:6px 0">Devices load from your cloud save — save your name with a PIN to link this device.</p>';
+    } else if(!cloudDevices.length){
+      inner += '<p style="margin:6px 0">No devices linked yet. When you save your name with your PIN, this device links automatically, and later visits on it will not ask for the PIN.</p>';
+    } else {
+      const mine = getFrogDevice().id;
+      inner += cloudDevices.map((d)=>'<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;background:#071d27;border:1px solid #ffffff2e;border-radius:10px;padding:10px 12px;margin:8px 0">' +
+        '<div style="text-align:left"><strong>' + esc(d.label || 'Browser') + '</strong>' + (d.id === mine ? ' <span style="background:#ed171f;border-radius:6px;padding:1px 6px;font-size:12px">THIS DEVICE</span>' : '') +
+        '<br><small>OS: ' + esc(d.os || '—') + ' · Last IP: ' + esc(d.lastIp || '—') + '<br>Linked ' + fmtDate(d.createdAt) + ' · Last used ' + fmtDate(d.lastSeenAt) + '</small></div>' +
+        '<button type="button" class="action ghost" data-unlink-device="' + esc(d.id) + '">UNLINK</button></div>').join('');
+    }
+    box.innerHTML = inner;
+    box.querySelectorAll('[data-unlink-device]').forEach((btn)=>btn.addEventListener('click', ()=>unlinkFrogDevice(btn.getAttribute('data-unlink-device'))));
+  }
+  async function unlinkFrogDevice(deviceId){
+    const msg = document.getElementById('frog-name-msg');
+    const name = getFrogName();
+    if(!name || !deviceId) return;
+    const pinBox = document.getElementById('frog-pin-input');
+    const pin = (pinBox ? pinBox.value.trim() : '') || getFrogPin();
+    if(!/^\d{4}$/.test(pin)){ if(msg) msg.textContent = 'Type your PIN in the PIN box above first, then tap UNLINK.'; return; }
+    if(msg) msg.textContent = 'Unlinking…';
+    try{
+      const res = await fetch(MULTIPLAYER_API + '/profile/' + encodeURIComponent(name) + '/devices/unlink', {method:'POST', headers:{'content-type':'application/json', 'x-frog-pin':pin}, body:JSON.stringify({deviceId, pin})});
+      const data = await res.json().catch(()=>null);
+      if(res.status === 403){ if(msg) msg.textContent = '🔒 That PIN is not right — the device was not unlinked.'; return; }
+      if(!res.ok || !data){ if(msg) msg.textContent = '⚠️ Could not reach the cloud.'; return; }
+      if(Array.isArray(data.devices)) cloudDevices = data.devices;
+      if(deviceId === getFrogDevice().id){
+        resetFrogDevice();
+        if(msg) msg.textContent = '✅ This device was unlinked. It links again only when you save with your PIN.';
+      } else if(msg) msg.textContent = '✅ Device unlinked.';
+      fillFrogDevices();
+    }catch(_){
+      if(msg) msg.textContent = '⚠️ Could not reach the cloud.';
+    }
+  }
+  // FROG JUMPER SECURITY section (2026-12-27): two security questions,
+  // set or changed with the PIN. The worker stores only answer hashes.
+  const FROG_SECURITY_QUESTIONS = ['What is your favorite color?', "What is your pet's name?", 'What is your favorite food?', "What is your best friend's first name?", 'What is your favorite game?', 'What is your favorite animal?'];
+  function frogSecurityQuestionOptions(current){
+    const esc = (s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+    const list = [...FROG_SECURITY_QUESTIONS];
+    if(current && !list.includes(current)) list.unshift(current);
+    return list.map((q)=>'<option value="' + esc(q) + '"' + (q === current ? ' selected' : '') + '>' + esc(q) + '</option>').join('') + '<option value="__custom">Write my own…</option>';
+  }
+  function fillFrogSecurity(){
+    const box = document.getElementById('frog-security');
+    if(!box) return;
+    const isSet = Boolean(cloudSecurity && cloudSecurity.set);
+    const fieldStyle = 'width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff55;background:#071d27;color:#fff;font:inherit';
+    box.innerHTML = '<h3 style="margin:18px 0 6px">🛡️ FROG JUMPER SECURITY</h3>' +
+      '<p style="margin:6px 0">' + (isSet ? 'Your security questions are ON.' : 'Security questions are OFF. Set two questions so a linked device can prove it is really yours.') + '</p>' +
+      '<label style="display:block;text-align:left;margin:8px 0 4px">Question 1</label>' +
+      '<select id="frog-sec-q1" style="' + fieldStyle + '">' + frogSecurityQuestionOptions(isSet ? cloudSecurity.q1 : '') + '</select>' +
+      '<input id="frog-sec-q1-custom" placeholder="Your own question 1" style="display:none;' + fieldStyle + ';margin-top:6px">' +
+      '<input id="frog-sec-a1" autocomplete="off" placeholder="Answer 1" style="' + fieldStyle + ';margin-top:6px">' +
+      '<label style="display:block;text-align:left;margin:10px 0 4px">Question 2</label>' +
+      '<select id="frog-sec-q2" style="' + fieldStyle + '">' + frogSecurityQuestionOptions(isSet ? cloudSecurity.q2 : '') + '</select>' +
+      '<input id="frog-sec-q2-custom" placeholder="Your own question 2" style="display:none;' + fieldStyle + ';margin-top:6px">' +
+      '<input id="frog-sec-a2" autocomplete="off" placeholder="Answer 2" style="' + fieldStyle + ';margin-top:6px">' +
+      '<p style="margin:8px 0">If a linked device\'s OS changes, the game asks one of these.</p>' +
+      '<div class="button-row"><button type="button" class="action secondary" id="frog-sec-save">' + (isSet ? 'CHANGE QUESTIONS' : 'SET QUESTIONS') + '</button></div>';
+    const wireCustom = (selId, inputId)=>{
+      const sel = document.getElementById(selId);
+      const input = document.getElementById(inputId);
+      if(sel && input) sel.addEventListener('change', ()=>{ input.style.display = sel.value === '__custom' ? '' : 'none'; });
+    };
+    wireCustom('frog-sec-q1', 'frog-sec-q1-custom');
+    wireCustom('frog-sec-q2', 'frog-sec-q2-custom');
+    document.getElementById('frog-sec-save').addEventListener('click', saveFrogSecurity);
+  }
+  function frogSecurityQuestionValue(selId, inputId){
+    const sel = document.getElementById(selId);
+    if(!sel) return '';
+    if(sel.value === '__custom'){
+      const input = document.getElementById(inputId);
+      return input ? input.value.trim() : '';
+    }
+    return sel.value;
+  }
+  async function saveFrogSecurity(){
+    const msg = document.getElementById('frog-name-msg');
+    const name = getFrogName();
+    if(!name){ if(msg) msg.textContent = 'Save your frog name first!'; return; }
+    const pinBox = document.getElementById('frog-pin-input');
+    const pin = (pinBox ? pinBox.value.trim() : '') || getFrogPin();
+    if(!/^\d{4}$/.test(pin)){ if(msg) msg.textContent = 'Type your PIN in the PIN box above first — changing security questions needs it.'; return; }
+    const q1 = frogSecurityQuestionValue('frog-sec-q1', 'frog-sec-q1-custom');
+    const q2 = frogSecurityQuestionValue('frog-sec-q2', 'frog-sec-q2-custom');
+    const a1 = document.getElementById('frog-sec-a1').value;
+    const a2 = document.getElementById('frog-sec-a2').value;
+    if(!q1 || !q2){ if(msg) msg.textContent = 'Pick or write both questions!'; return; }
+    if(a1.trim().length < 2 || a2.trim().length < 2){ if(msg) msg.textContent = 'Answers need at least 2 characters!'; return; }
+    if(msg) msg.textContent = 'Saving security questions…';
+    try{
+      const res = await fetch(MULTIPLAYER_API + '/profile', {method:'POST', headers:{'content-type':'application/json', ...frogDeviceHeaders()}, body:JSON.stringify({name, pin, coins: walletCoins, coinsSpent: getCoinsSpent(), shop: cloudShopSnapshot(), achievements: cloudAchievementSnapshot(), ts: Date.now(), security: {q1, a1, q2, a2}})});
+      const data = await res.json().catch(()=>null);
+      if(res.status === 403){ if(msg) msg.textContent = '🔒 That PIN is not right — security questions were not changed.'; return; }
+      if(!res.ok){ if(msg) msg.textContent = '⚠️ Could not reach the cloud.'; return; }
+      noteCloudAuthData(data);
+      cloudPinBlocked = false;
+      lastCloudSyncJson = '';
+      if(msg) msg.textContent = '✅ Security questions saved!';
+      fillFrogSecurity();
+    }catch(_){
+      if(msg) msg.textContent = '⚠️ Could not reach the cloud.';
+    }
   }
   function showShop(focusItemId=null){
     const previousCard=state==='shop'?overlay.querySelector('.shop-card'):null;
