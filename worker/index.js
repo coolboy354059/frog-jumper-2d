@@ -21,7 +21,7 @@ const JOIN_RATE_MAX_PER_IP = MAX_PLAYERS;
 const MAX_PENDING_TICKETS_PER_IP = 3;
 const ROOM_IDLE_TTL_MS = 6 * 60 * 60 * 1000;
 const ALLOWED_MODES = new Set(["level", "race", "boss", "infinite"]);
-const ALLOWED_SKINS = new Set(["red","jupiter","ocean","gold","ninja","car","spiky","longneck","glider","fishbone","bigeyes","mouse","bear","longbeak","bunny","boxbot","kitty","chick","alien","poppy","usflag","rainbow","popcorn","flowerpot","dinosaur","bee","king","baggy","kiera","teo","buff","steve","astronaut","pirate","wizard","superhero","galaxy","snow","lava","axolotl","panda","robot"]);
+const ALLOWED_SKINS = new Set(["red","jupiter","ocean","gold","ninja","car","spiky","longneck","glider","fishbone","bigeyes","mouse","bear","longbeak","bunny","boxbot","kitty","chick","alien","poppy","usflag","rainbow","popcorn","flowerpot","dinosaur","bee","king","baggy","kiera","teo","buff","steve","astronaut","pirate","wizard","superhero","galaxy","snow","lava","axolotl","panda","robot","new-year-frog"]);
 const ALLOWED_HATS = new Set(["none","black","tv"]);
 const CRASH_LOG_NAME = "__crashlog__";
 const MAX_CRASHES = 100;
@@ -567,7 +567,7 @@ export default {
     }
     function cleanAchievementSave(value) {
       if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-      const known = ["first_jump", "coin_collector", "platform_hopper", "platform_master", "halloween_explorer"];
+      const known = ["first_jump", "coin_collector", "platform_hopper", "platform_master", "halloween_explorer", "big-frog-drop"];
       const num = (v) => (Number.isSafeInteger(v) && v >= 0 && v <= 100000000 ? v : 0);
       return {
         earned: Array.isArray(value.earned) ? [...new Set(value.earned.filter((id) => known.includes(id)))] : [],
