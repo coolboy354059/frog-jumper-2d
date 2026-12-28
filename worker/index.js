@@ -57,7 +57,7 @@ function corsHeaders(request, env) {
     // (profile load + owner ban list) at the CORS preflight (2026-12-15).
     // The x-frog-device* headers (linked devices, 2026-12-27) need the
     // same treatment or every device-carrying fetch dies at preflight.
-    "access-control-allow-headers": "content-type, x-frog-pin, x-frog-device, x-frog-device-label, x-frog-device-os",
+    "access-control-allow-headers": "content-type, x-frog-pin, x-frog-device, x-frog-device-label, x-frog-device-os, x-frog-device-screen, x-frog-device-ram",
     "access-control-max-age": "86400",
     "vary": "Origin",
   };
@@ -121,6 +121,19 @@ const DEVICE_OSES = new Set(["Windows", "Mac", "Android", "iOS", "Linux", "Chrom
 function cleanDeviceText(value, max) {
   return [...String(value || "").replace(/[<>\u0000-\u001f]/g, "").trim()].slice(0, max).join("");
 }
+// Screen size + RAM are informational only (2026-12-28): the client
+// reports them in their own headers; anything that does not match the
+// expected shape becomes "unknown". They never affect auth or the OS
+// challenge baseline, and an "unknown" never overwrites a known value
+// (an older cached game copy sends neither header).
+function cleanDeviceScreen(value) {
+  const text = String(value || "");
+  return /^\d{2,5}x\d{2,5}$/.test(text) ? text : "unknown";
+}
+function cleanDeviceRam(value) {
+  const text = String(value || "");
+  return /^(\d+(\.\d+)?|unknown)$/.test(text) ? text : "unknown";
+}
 async function hashDeviceSecret(secret) {
   const data = new TextEncoder().encode("frogjumper-device:" + String(secret || ""));
   const digest = await crypto.subtle.digest("SHA-256", data);
@@ -145,6 +158,8 @@ function deviceCredFrom(request) {
     secret,
     label: cleanDeviceText(request.headers.get("x-frog-device-label") || "", 48),
     os: DEVICE_OSES.has(osRaw) ? osRaw : "",
+    screen: cleanDeviceScreen(request.headers.get("x-frog-device-screen") || ""),
+    ram: cleanDeviceRam(request.headers.get("x-frog-device-ram") || ""),
   };
 }
 async function isOwnerRequest(env, name, pin, ip) {
@@ -376,7 +391,8 @@ export default {
     }
     // Device records on a profile (2026-12-27): normalize whatever is
     // stored into clean {id, label, os, secretHash, createdAt,
-    // lastSeenAt, lastIp} entries. secretHash never leaves the server.
+    // lastSeenAt, lastIp, screen, ram} entries (screen/ram added
+    // 2026-12-28). secretHash never leaves the server.
     function cleanDeviceList(value) {
       if (!Array.isArray(value)) return [];
       const out = [];
@@ -392,6 +408,8 @@ export default {
           createdAt: Number.isSafeInteger(d.createdAt) ? d.createdAt : 0,
           lastSeenAt: Number.isSafeInteger(d.lastSeenAt) ? d.lastSeenAt : 0,
           lastIp: typeof d.lastIp === "string" ? d.lastIp.slice(0, 64) : "",
+          screen: cleanDeviceScreen(d.screen),
+          ram: cleanDeviceRam(d.ram),
         });
       }
       return out.slice(0, MAX_DEVICES);
@@ -399,6 +417,7 @@ export default {
     function publicDevices(profile) {
       return cleanDeviceList(profile && profile.devices).map((d) => ({
         id: d.id, label: d.label, os: d.os, lastIp: d.lastIp, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt,
+        screen: d.screen, ram: d.ram,
       }));
     }
     // Frog Jumper Security questions (2026-12-27): question texts are
@@ -455,6 +474,16 @@ export default {
       const challenge = Boolean(cred.os && rec.os && cred.os !== rec.os);
       return { device: rec, challenge };
     }
+    // Refresh the informational screen/RAM fields (2026-12-28) after a
+    // successful auth. Only real values move them: an "unknown" report
+    // (browser hides the value, or an older client sends no header)
+    // keeps the last known value instead of erasing it.
+    function refreshDeviceInfo(target, cred) {
+      let changed = false;
+      if (cred.screen !== "unknown" && target.screen !== cred.screen) { target.screen = cred.screen; changed = true; }
+      if (cred.ram !== "unknown" && target.ram !== cred.ram) { target.ram = cred.ram; changed = true; }
+      return changed;
+    }
     // Refresh a matched device after a successful DEVICE-secret auth:
     // last-seen time and IP, and a first OS baseline fill. The stored OS
     // is never overwritten here — an OS change is exactly what triggers
@@ -470,6 +499,7 @@ export default {
       if (ipText && target.lastIp !== ipText) { target.lastIp = ipText; changed = true; }
       if (!target.os && cred.os) { target.os = cred.os; changed = true; }
       if (cred.label && target.label !== cred.label) { target.label = cred.label; changed = true; }
+      if (refreshDeviceInfo(target, cred)) changed = true;
       if (changed) profile.devices = devices;
       return changed;
     }
@@ -493,6 +523,7 @@ export default {
         if (ipText && rec.lastIp !== ipText) { rec.lastIp = ipText; changed = true; }
         if (cred.os && rec.os !== cred.os) { rec.os = cred.os; changed = true; }
         if (cred.label && rec.label !== cred.label) { rec.label = cred.label; changed = true; }
+        if (refreshDeviceInfo(rec, cred)) changed = true;
         const ch = cleanChallenge(profile.deviceChallenge);
         if (ch && ch.deviceId === cred.id) { profile.deviceChallenge = null; changed = true; }
         return changed ? "changed" : "none";
@@ -506,6 +537,8 @@ export default {
         createdAt: now,
         lastSeenAt: now,
         lastIp: String(ip || "").slice(0, 64),
+        screen: cred.screen,
+        ram: cred.ram,
       });
       return "changed";
     }
@@ -920,6 +953,7 @@ export default {
         if (cred.os) rec.os = cred.os;
         rec.lastIp = String(ip).slice(0, 64);
         rec.lastSeenAt = Date.now();
+        refreshDeviceInfo(rec, cred);
         profile.devices = devices;
         profile.deviceChallenge = null;
         await env.LEVELS.put(key, JSON.stringify(profile));
