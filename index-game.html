@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — LINKED DEVICES SAVE SCREEN SIZE + RAM: each linked device now also remembers the screen size (from the Screen API) and how much RAM the browser reports (navigator.deviceMemory where available, otherwise 'unknown' — never a made-up number). The game sends them as x-frog-device-screen / x-frog-device-ram headers on cloud profile calls; the worker sanitizes them ('unknown' for anything unexpected), stores them on the device record at link time, refreshes them on later syncs, and returns them only on authenticated profile responses. The 🐸 FROG NAME screen's LINKED DEVICES rows show them (like '1920x1080 · 8 GB RAM', or 'Screen unknown' / 'RAM unknown'). They are information only — they never affect sign-in or the OS security check. -->
 <!-- CHANGE LOG: 2026-12-27 — FROG NAME DEVICES + FROG JUMPER SECURITY: a frog name can now link trusted devices. Each browser gets its own device identity (frogJumperDevice in localStorage) and sends it on cloud profile calls; once the PIN is proven from a browser, the worker links that device and later syncs on it need no PIN. The 🐸 FROG NAME screen gains a LINKED DEVICES list (label, OS, last IP, linked + last-used dates, THIS DEVICE marker, PIN-gated UNLINK buttons) and a FROG JUMPER SECURITY section for two security questions (set with the PIN; the worker stores only answer hashes). If a linked device's OS changes, syncs pause until one question is answered correctly in the new security-check panel — three wrong answers unlink the device. Worker: devices + security on /profile, new /profile/<name>/devices/unlink and /profile/<name>/security-answer endpoints; owner powers stay PIN-only. -->
 <!-- CHANGE LOG: 2026-12-27 — Change-log cleanup: removed first-name attributions from earlier entries. -->
 <!-- CHANGE LOG: 2026-12-27 — Remove the Christmas update: the Merry Christmas menu banner and holiday title accent, the falling snow (main game and Level Creator), Santa's sleigh flybys, the Santa hat on the red starter frog, and the CHRISTMAS SONG menu button and overlay are all removed. The Snow Frog skin stays in the shop, and the song video file stays in assets, unused. -->
@@ -1929,12 +1930,33 @@
     try{ window.localStorage.removeItem('frogJumperDevice'); }catch(_){}
     return makeFrogDevice();
   }
+  // Screen size + RAM the worker saves on the device record
+  // (2026-12-28). RAM comes from navigator.deviceMemory where the
+  // browser exposes it; where it does not, the honest answer is the
+  // string 'unknown' — a value is never invented.
+  function frogDeviceScreen(){
+    try{
+      const w = Number(screen && screen.width) || 0;
+      const h = Number(screen && screen.height) || 0;
+      if(w > 0 && h > 0) return w + 'x' + h;
+    }catch(_){}
+    return 'unknown';
+  }
+  function frogDeviceRam(){
+    try{
+      const mem = navigator.deviceMemory;
+      if(typeof mem === 'number' && isFinite(mem) && mem > 0) return String(mem);
+    }catch(_){}
+    return 'unknown';
+  }
   function frogDeviceHeaders(){
     const device = getFrogDevice();
     return {
       'x-frog-device': device.id + ':' + device.secret,
       'x-frog-device-label': frogDeviceLabel(),
-      'x-frog-device-os': frogDeviceOs()
+      'x-frog-device-os': frogDeviceOs(),
+      'x-frog-device-screen': frogDeviceScreen(),
+      'x-frog-device-ram': frogDeviceRam()
     };
   }
   function cloudShopSnapshot(){
@@ -2185,6 +2207,7 @@
     if(!box) return;
     const esc = (s)=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
     const fmtDate = (ts)=>{ if(!Number.isSafeInteger(ts) || ts <= 0) return '—'; try{ return new Date(ts).toLocaleDateString(); }catch(_){ return '—'; } };
+    const hwText = (d)=>((d.screen && d.screen !== 'unknown') ? esc(d.screen) : 'Screen unknown') + ' · ' + ((d.ram && d.ram !== 'unknown') ? esc(d.ram) + ' GB RAM' : 'RAM unknown');
     let inner = '<h3 style="margin:18px 0 6px">📱 LINKED DEVICES</h3>';
     if(cloudDevices === null){
       inner += '<p style="margin:6px 0">Devices load from your cloud save — save your name with a PIN to link this device.</p>';
@@ -2194,7 +2217,7 @@
       const mine = getFrogDevice().id;
       inner += cloudDevices.map((d)=>'<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;background:#071d27;border:1px solid #ffffff2e;border-radius:10px;padding:10px 12px;margin:8px 0">' +
         '<div style="text-align:left"><strong>' + esc(d.label || 'Browser') + '</strong>' + (d.id === mine ? ' <span style="background:#ed171f;border-radius:6px;padding:1px 6px;font-size:12px">THIS DEVICE</span>' : '') +
-        '<br><small>OS: ' + esc(d.os || '—') + ' · Last IP: ' + esc(d.lastIp || '—') + '<br>Linked ' + fmtDate(d.createdAt) + ' · Last used ' + fmtDate(d.lastSeenAt) + '</small></div>' +
+        '<br><small>OS: ' + esc(d.os || '—') + ' · Last IP: ' + esc(d.lastIp || '—') + '<br>' + hwText(d) + '<br>Linked ' + fmtDate(d.createdAt) + ' · Last used ' + fmtDate(d.lastSeenAt) + '</small></div>' +
         '<button type="button" class="action ghost" data-unlink-device="' + esc(d.id) + '">UNLINK</button></div>').join('');
     }
     box.innerHTML = inner;
