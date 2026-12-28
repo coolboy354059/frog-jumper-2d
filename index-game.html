@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP MIDNIGHT MOMENT: in the last minute before local midnight on New Year's Eve a big frog slowly drops down the screen with the seconds counting down (the overlay never blocks taps or clicks), and at midnight confetti and fireworks celebrate with a HAPPY 2027 message for about ten seconds, once per page load. It only ever runs on New Year's Eve / the first ten minutes of Jan 1 local time. A hidden ?frogdrop=test URL option plays a 10-second version any time for checking. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP EVENT BANNER: the main menu now shows a banner for the New Year's Eve live event with a live countdown to the start (Dec 31, 10 PM ET). While the party is on (until 12:45 AM ET) the banner switches to say the event is live, and after that it hides itself completely. Display only — it never changes gameplay, saving, or multiplayer. -->
 <!-- CHANGE LOG: 2026-12-28 — RAM LABEL HONESTY FIX: the LINKED DEVICES hardware line now labels the RAM figure as a browser guess (like '4 GB RAM (browser guess)'). Browsers only report a rounded-down bucket for device memory on purpose, so an 8 GB machine commonly shows 4 — the number is the browser's estimate, never the machine's exact RAM. Display-only change; stored values are unchanged. -->
 <!-- CHANGE LOG: 2026-12-28 — LINKED DEVICES SAVE SCREEN SIZE + RAM: each linked device now also remembers the screen size (from the Screen API) and how much RAM the browser reports (navigator.deviceMemory where available, otherwise 'unknown' — never a made-up number). The game sends them as x-frog-device-screen / x-frog-device-ram headers on cloud profile calls; the worker sanitizes them ('unknown' for anything unexpected), stores them on the device record at link time, refreshes them on later syncs, and returns them only on authenticated profile responses. The 🐸 FROG NAME screen's LINKED DEVICES rows show them (like '1920x1080 · 8 GB RAM', or 'Screen unknown' / 'RAM unknown'). They are information only — they never affect sign-in or the OS security check. -->
@@ -133,7 +134,15 @@
   .frog-drop-banner .fdb-title{font-weight:1000;font-size:15px;line-height:1.35;color:#effff8}
   .frog-drop-banner .fdb-count{margin-top:5px;font-weight:900;font-size:13px;letter-spacing:.06em;color:#88dfff}
   .frog-drop-banner.live{border-color:#ed171f}
-  .frog-drop-banner.live .fdb-title{color:#ffd65c}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
+  .frog-drop-banner.live .fdb-title{color:#ffd65c}
+  .frog-drop-overlay{position:fixed;inset:0;z-index:100000;pointer-events:none;overflow:hidden}
+  .frog-drop-overlay canvas{position:absolute;inset:0;width:100%;height:100%}
+  .frog-drop-overlay .fd-frog{position:absolute;left:50%;transform:translateX(-50%);font-size:clamp(64px,14vw,120px);line-height:1;filter:drop-shadow(0 10px 18px rgba(0,0,0,.45))}
+  .frog-drop-overlay .fd-seconds{position:absolute;left:50%;top:58%;transform:translateX(-50%);font-weight:1000;font-size:clamp(56px,15vw,140px);color:#effff8;text-shadow:0 6px 30px rgba(0,0,0,.6);letter-spacing:-.02em}
+  .frog-drop-overlay .fd-seconds.final{color:#ffd65c}
+  .frog-drop-overlay .fd-happy{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%) scale(.8);font-weight:1000;font-size:clamp(34px,9vw,84px);color:#ffd65c;text-shadow:0 8px 34px rgba(0,0,0,.65);opacity:0;transition:opacity .5s ease,transform .5s ease;white-space:nowrap}
+  .frog-drop-overlay.celebrating .fd-happy{opacity:1;transform:translate(-50%,-50%) scale(1)}
+  .frog-drop-overlay.fade-out{opacity:0;transition:opacity .9s ease}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
   .below{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:11px 2px 0;color:#c4ddd5;font-size:12px}.key{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);font-weight:900;color:#f5fff9}
   .shop-card{max-height:90%;overflow:auto}
   .wallet-line{font-size:18px!important;margin:8px 0 14px!important;color:#ffe28a!important}
@@ -3898,7 +3907,104 @@
     if(row)row.before(banner);else card.appendChild(banner);
     updateFrogDropBanner();
   }
-  window.setInterval(updateFrogDropBanner,1000);
+  // ===== THE BIG FROG DROP: the midnight moment (dropping frog + celebration) =====
+  // Driven by the player's LOCAL clock. The countdown overlay only exists in
+  // the last minute of Dec 31 local time; the celebration only fires in the
+  // first ten minutes of Jan 1 local time, once per page load. The hidden
+  // ?frogdrop=test option plays a 10-second version on any date.
+  const frogDropTestMode=new URLSearchParams(window.location.search).get('frogdrop')==='test';
+  let frogDropCelebrated=false;
+  let frogDropOverlayEl=null;
+  let frogDropTestStart=0;
+  function frogDropInWindow(){const n=Date.now();return n>=FROG_DROP_START.getTime()&&n<FROG_DROP_END.getTime();}
+  function ensureFrogDropOverlay(){
+    if(frogDropOverlayEl&&frogDropOverlayEl.isConnected)return frogDropOverlayEl;
+    const el=document.createElement('div');
+    el.className='frog-drop-overlay';
+    el.innerHTML='<canvas class="fd-canvas"></canvas><div class="fd-frog" aria-hidden="true">🐸</div><div class="fd-seconds"></div><div class="fd-happy">🎉 HAPPY 2027! 🎉</div>';
+    document.body.appendChild(el);
+    frogDropOverlayEl=el;
+    return el;
+  }
+  function frogDropCountdownState(now){
+    if(frogDropTestMode){
+      if(!frogDropTestStart)frogDropTestStart=now;
+      const elapsed=(now-frogDropTestStart)/1000;
+      if(elapsed<10)return {secondsLeft:Math.max(1,Math.ceil(10-elapsed)),progress:elapsed/10};
+      return null;
+    }
+    const d=new Date(now);
+    if(d.getMonth()===11&&d.getDate()===31&&d.getHours()===23&&d.getMinutes()===59){
+      const s=d.getSeconds()+d.getMilliseconds()/1000;
+      return {secondsLeft:Math.max(1,Math.ceil(60-s)),progress:s/60};
+    }
+    return null;
+  }
+  function frogDropInCelebrationWindow(now){
+    if(frogDropTestMode)return frogDropTestStart>0&&(now-frogDropTestStart)>=10000;
+    const d=new Date(now);
+    return d.getMonth()===0&&d.getDate()===1&&d.getHours()===0&&d.getMinutes()<10;
+  }
+  function frogDropCelebrate(){
+    frogDropCelebrated=true;
+    const el=ensureFrogDropOverlay();
+    el.classList.add('celebrating');
+    const frog=el.querySelector('.fd-frog'),sec=el.querySelector('.fd-seconds');
+    if(frog)frog.style.display='none';
+    if(sec)sec.style.display='none';
+    const canvas=el.querySelector('.fd-canvas');
+    const c2=canvas.getContext('2d');
+    canvas.width=window.innerWidth;canvas.height=window.innerHeight;
+    const colors=['#c9ff67','#88dfff','#ffd65c','#ed171f','#effff8','#f79ec1'];
+    const parts=[];
+    for(let i=0;i<160;i++)parts.push({kind:'confetti',x:Math.random()*canvas.width,y:-20-Math.random()*canvas.height*.5,vx:-30+Math.random()*60,vy:120+Math.random()*180,w:5+Math.random()*6,h:8+Math.random()*8,rot:Math.random()*Math.PI,vr:-3+Math.random()*6,color:colors[i%colors.length]});
+    let lastBurst=0;
+    const start=performance.now();
+    function frame(t){
+      if(!el.isConnected)return;
+      const elapsed=(t-start)/1000;
+      c2.clearRect(0,0,canvas.width,canvas.height);
+      if(t-lastBurst>420&&elapsed<8){
+        lastBurst=t;
+        const bx=canvas.width*(.15+Math.random()*.7),by=canvas.height*(.12+Math.random()*.3),color=colors[Math.floor(Math.random()*colors.length)];
+        for(let i=0;i<42;i++){const a=Math.random()*Math.PI*2,sp=90+Math.random()*230;parts.push({kind:'spark',x:bx,y:by,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:1,color});}
+      }
+      for(let i=parts.length-1;i>=0;i--){
+        const p=parts[i];
+        if(p.kind==='confetti'){
+          p.x+=p.vx/60;p.y+=p.vy/60;p.rot+=p.vr/60;
+          if(p.y>canvas.height+24){parts.splice(i,1);continue;}
+          c2.save();c2.translate(p.x,p.y);c2.rotate(p.rot);c2.fillStyle=p.color;c2.fillRect(-p.w/2,-p.h/2,p.w,p.h);c2.restore();
+        }else{
+          p.life-=.016;p.x+=p.vx/60;p.y+=p.vy/60;p.vy+=1;
+          if(p.life<=0){parts.splice(i,1);continue;}
+          c2.globalAlpha=Math.max(0,p.life);c2.fillStyle=p.color;c2.beginPath();c2.arc(p.x,p.y,2.4,0,Math.PI*2);c2.fill();c2.globalAlpha=1;
+        }
+      }
+      if(elapsed<10.5)requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    window.setTimeout(()=>{el.classList.add('fade-out');window.setTimeout(()=>{el.remove();if(frogDropOverlayEl===el)frogDropOverlayEl=null;},950);},10000);
+  }
+  function updateFrogDropMoment(){
+    const now=Date.now();
+    if(!frogDropCelebrated&&frogDropInCelebrationWindow(now)){frogDropCelebrate();return;}
+    if(frogDropCelebrated)return;
+    const cd=frogDropCountdownState(now);
+    if(cd){
+      const el=ensureFrogDropOverlay();
+      const frog=el.querySelector('.fd-frog'),sec=el.querySelector('.fd-seconds');
+      frog.style.display='';sec.style.display='';
+      frog.style.top=(2+cd.progress*52)+'%';
+      sec.textContent=cd.secondsLeft;
+      sec.classList.toggle('final',cd.secondsLeft<=10);
+    }else if(frogDropOverlayEl){
+      frogDropOverlayEl.remove();frogDropOverlayEl=null;
+    }
+  }
+  function frogDropTick(){updateFrogDropBanner();updateFrogDropMoment();}
+  window.setInterval(frogDropTick,1000);
+  frogDropTick();
 
   setupLevel(0);
   showOverlay('menu');
