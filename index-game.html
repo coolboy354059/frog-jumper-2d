@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP ATTENDANCE REWARDS: joining a multiplayer room during the event window with a frog name set grants, once, the Big Frog Drop Guest achievement and the New Year Frog skin (party hat and 2027 glasses, drawn in the usual code-drawn skin style). The skin is grant-only: it appears in the shop so owners can equip it, but it can never be bought. Guests without a frog name earn nothing. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP BANNER HINT: the event banner now also tells players to set a frog name to earn the party skin, since the attendance rewards only unlock for named frogs. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP MIDNIGHT MOMENT: in the last minute before local midnight on New Year's Eve a big frog slowly drops down the screen with the seconds counting down (the overlay never blocks taps or clicks), and at midnight confetti and fireworks celebrate with a HAPPY 2027 message for about ten seconds, once per page load. It only ever runs on New Year's Eve / the first ten minutes of Jan 1 local time. A hidden ?frogdrop=test URL option plays a 10-second version any time for checking. -->
 <!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP EVENT BANNER: the main menu now shows a banner for the New Year's Eve live event with a live countdown to the start (Dec 31, 10 PM ET). While the party is on (until 12:45 AM ET) the banner switches to say the event is live, and after that it hides itself completely. Display only — it never changes gameplay, saving, or multiplayer. -->
@@ -403,7 +404,7 @@
   const BOSS_TOTAL_LEVELS = 45;
   const COINS_PER_LEVEL = 5;
   const TOTAL_COINS = TOTAL_LEVELS * COINS_PER_LEVEL;
-  const FROG_SKIN_IDS = new Set(['red','jupiter','ocean','gold','ninja','car','spiky','longneck','glider','fishbone','bigeyes','mouse','bear','longbeak','bunny','boxbot','kitty','chick','alien','poppy','usflag','rainbow','popcorn','flowerpot','dinosaur','bee','king','baggy','kiera','teo','buff','steve','astronaut','pirate','wizard','superhero','galaxy','snow','lava','axolotl','panda','robot']);
+  const FROG_SKIN_IDS = new Set(['red','jupiter','ocean','gold','ninja','car','spiky','longneck','glider','fishbone','bigeyes','mouse','bear','longbeak','bunny','boxbot','kitty','chick','alien','poppy','usflag','rainbow','popcorn','flowerpot','dinosaur','bee','king','baggy','kiera','teo','buff','steve','astronaut','pirate','wizard','superhero','galaxy','snow','lava','axolotl','panda','robot','new-year-frog']);
   const motionPreference = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   let reduceMotion = !!(motionPreference && motionPreference.matches);
   if (motionPreference) {
@@ -647,7 +648,8 @@
     {id:'coin_collector',name:'Coin Collector',emoji:'🪙',description:'Collect 10 coins.'},
     {id:'platform_hopper',name:'Platform Hopper',emoji:'🪜',description:'Land on 10 platforms.'},
     {id:'platform_master',name:'Platform Master',emoji:'🏆',description:'Land on 100 platforms.'},
-    {id:'halloween_explorer',name:'Halloween Explorer',emoji:'🎃',description:'Explore Infinite Explore during October.'}
+    {id:'halloween_explorer',name:'Halloween Explorer',emoji:'🎃',description:'Explore Infinite Explore during October.'},
+    {id:'big-frog-drop',name:'Big Frog Drop Guest',emoji:'🎆',description:'Join a multiplayer room during the Big Frog Drop party.'}
   ];
   let walletCoins = readStoredNumber('frogJumperWalletCoins', 0);
   // Without Web Locks the IndexedDB record is authoritative; seed the
@@ -724,7 +726,7 @@
       if(!saved||typeof saved!=='object'||Array.isArray(saved))return defaults;
       const visitedPlatforms=Array.isArray(saved.visitedPlatforms)?[...new Set(saved.visitedPlatforms.filter(id=>typeof id==='string'&&id.length<=120))].slice(0,100):[];
       return {
-        earned:Array.isArray(saved.earned)?[...new Set(saved.earned.filter(id=>['first_jump','coin_collector','platform_hopper','platform_master','halloween_explorer'].includes(id)))]:[],
+        earned:Array.isArray(saved.earned)?[...new Set(saved.earned.filter(id=>['first_jump','coin_collector','platform_hopper','platform_master','halloween_explorer','big-frog-drop'].includes(id)))]:[],
         coinsCollected:Number.isSafeInteger(saved.coinsCollected)&&saved.coinsCollected>=0?saved.coinsCollected:0,
         platformsLanded:Math.max(visitedPlatforms.length,Number.isSafeInteger(saved.platformsLanded)?saved.platformsLanded:0),
         visitedPlatforms
@@ -2385,13 +2387,14 @@
       {id:'axolotl',kind:'skin',name:'Axolotl Frog',price:360,emoji:'💗',description:'A smiley pink frog with feathery gills'},
       {id:'panda',kind:'skin',name:'Panda Frog',price:320,emoji:'🐼',description:'A black-and-white panda frog'},
       {id:'robot',kind:'skin',name:'Robo Ribbit',price:440,emoji:'🔩',description:'A clanky metal frog with a glowing antenna'},
+      {id:'new-year-frog',kind:'skin',name:'New Year Frog',price:0,emoji:'🎆',description:'Party hat and 2027 glasses — only earned at the Big Frog Drop party',eventOnly:true},
       {id:'tv',kind:'hat',name:'Tiny TV Hat',price:500,emoji:'📺',description:'A tiny television for your frog'}
     ];
     overlay.innerHTML=`<div class="overlay-card shop-card"><div class="big-frog" aria-hidden="true">🛍️</div><h2>FROGGY SHOP</h2><p class="wallet-line">🪙 <strong>${walletCoins.toLocaleString()}</strong> coins</p><div class="shop-grid">${items.map(item=>{
       const owned=item.kind==='skin'?shopData.ownedSkins.includes(item.id):shopData.ownedHats.includes(item.id);
       const equipped=item.kind==='skin'?equippedSkin===item.id:equippedHat===item.id;
-      const label=equipped?'UNEQUIP':owned?'EQUIP':`BUY · ${item.price.toLocaleString()}`;
-      const disabled=!canPurchase||(!equipped&&!owned&&walletCoins<item.price);
+      const label=equipped?'UNEQUIP':owned?'EQUIP':item.eventOnly?'🎆 EVENT ONLY':`BUY · ${item.price.toLocaleString()}`;
+      const disabled=!canPurchase||(!equipped&&!owned&&(item.eventOnly||walletCoins<item.price));
       return `<div class="shop-item"><div class="shop-emoji">${item.emoji}</div><strong>${item.name}</strong><small>${item.description}</small><button type="button" class="action ${equipped?'ghost':'secondary'}" aria-label="${label} ${item.name}" data-shop-item="${item.id}" data-shop-action="${equipped?'unequip':owned?'equip':'buy'}" ${disabled?'disabled':''}>${label}</button></div>`;
     }).join('')}</div><div class="button-row"><button type="button" class="action ghost" id="shop-back">BACK TO MENU</button></div></div>`;
     const card=overlay.querySelector('.shop-card');
@@ -2433,6 +2436,7 @@
       : ['ownedSkins','equippedSkin','red'];
     const owned=previous[ownedKey].includes(item.id);
     const equipped=previous[equippedKey]===item.id;
+    if(item.eventOnly&&!owned)return true; // Event-only items are granted, never bought.
     if(action==='unequip')return !equipped||saveShopData({...previous,[equippedKey]:defaultItem});
     if(equipped||(action==='equip'&&!owned))return true;
     const next={...previous,[equippedKey]:item.id};
@@ -2804,6 +2808,7 @@
         multiplayerPlayerId=message.playerId;
         multiplayerIsOwner=message.owner===true;
         multiplayerPlayers=new Map((message.players||[]).filter(p=>p.id!==multiplayerPlayerId).map(p=>[p.id,p]));
+        maybeGrantFrogDropRewards();
       }else if(message.type==='player-joined'||message.type==='player-updated'||message.type==='player-moved'){
         if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
       }else if(message.type==='player-left'){multiplayerPlayers.delete(message.playerId);}
@@ -3359,7 +3364,8 @@
         lava:{leg:'#5c2320',body:'#8a3226',outline:'#471714',belly:'#ffb347',head:'#73281f',mouth:'#380f0c'},
         axolotl:{leg:'#d16a92',body:'#f79ec1',outline:'#a34a70',belly:'#ffe3ee',head:'#f78fb8',mouth:'#8c3a5e'},
         panda:{leg:'#3a3a42',body:'#f4f4f6',outline:'#55555e',belly:'#ffffff',head:'#ececf0',mouth:'#33333a'},
-        robot:{leg:'#5f707c',body:'#aebfca',outline:'#46545f',belly:'#dff3f7',head:'#9db2bf',mouth:'#33424c'}
+        robot:{leg:'#5f707c',body:'#aebfca',outline:'#46545f',belly:'#dff3f7',head:'#9db2bf',mouth:'#33424c'},
+        'new-year-frog':{leg:'#4a2f7a',body:'#6a48b8',outline:'#3a2166',belly:'#ffd65c',head:'#5b3fa8',mouth:'#2c1c55'}
       };
       const palette=palettes[equippedSkin]||palettes.red;
       const skinPoly=(points,fill,stroke=palette.outline)=>{
@@ -3585,6 +3591,19 @@
         roundedRect(11,24,14,7,2,'#7e97a6','#46545f');
         ctx.fillStyle='#ffd23e';ctx.beginPath();ctx.arc(15,27.5,1.3,0,Math.PI*2);ctx.fill();
         ctx.fillStyle='#6ff2e5';ctx.beginPath();ctx.arc(21,27.5,1.3,0,Math.PI*2);ctx.fill();
+      }
+      if(equippedSkin==='new-year-frog'){
+        // Gold glasses over the eyes, a party hat on top, and the year on the belly.
+        roundedRect(1,2,15,15,5,'#ffd65c','#a87915');roundedRect(20,2,15,15,5,'#ffd65c','#a87915');
+        ctx.fillStyle='#ffd65c';ctx.fillRect(16,8,4,3);
+        ctx.fillStyle='#f9fff0';ctx.beginPath();ctx.ellipse(10,10,5.5,6.5,0,0,Math.PI*2);ctx.ellipse(26,10,5.5,6.5,0,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle='#132c32';ctx.beginPath();ctx.arc(12,11,2.6,0,Math.PI*2);ctx.arc(27,11,2.6,0,Math.PI*2);ctx.fill();
+        ctx.fillStyle='#fff';ctx.fillRect(11,9,1.6,1.6);ctx.fillRect(26,9,1.6,1.6);
+        skinPoly([[7,5],[18,-14],[29,5]],'#7a4fd0','#3a2166');
+        skinPoly([[9,1],[27,1],[29,5],[7,5]],'#d94057','#8c2434');
+        ctx.fillStyle='#ffd65c';ctx.beginPath();ctx.arc(18,-14,3.5,0,Math.PI*2);ctx.fill();
+        ctx.save();ctx.translate(18,28);if(player.face<0)ctx.scale(-1,1);
+        ctx.font='bold 7px sans-serif';ctx.textAlign='center';ctx.lineWidth=3;ctx.strokeStyle='#3a2166';ctx.strokeText('2027',0,0);ctx.fillStyle='#ffd65c';ctx.fillText('2027',0,0);ctx.restore();
       }
     }
     // PNG hats are positioned above the frog and can be worn with either skin.
@@ -3919,6 +3938,22 @@
   let frogDropOverlayEl=null;
   let frogDropTestStart=0;
   function frogDropInWindow(){const n=Date.now();return n>=FROG_DROP_START.getTime()&&n<FROG_DROP_END.getTime();}
+  // Attendance rewards: joining a room during the event with a frog name set
+  // grants the Big Frog Drop Guest achievement and the New Year Frog skin,
+  // once each. Guests without a frog name earn nothing.
+  function maybeGrantFrogDropRewards(){
+    if(!frogDropInWindow())return;
+    if(!getFrogName())return;
+    const hasSkin=shopData.ownedSkins.includes('new-year-frog');
+    const hasBadge=achievementData.earned.includes('big-frog-drop');
+    if(hasSkin&&hasBadge)return;
+    if(!hasBadge)awardAchievement('big-frog-drop');
+    if(hasSkin)return;
+    const grant=()=>{const latest=loadShopData({strict:true,settle:true});if(latest&&!latest.ownedSkins.includes('new-year-frog')){latest.ownedSkins.push('new-year-frog');if(saveShopData(latest))syncShopFromStorage();}};
+    if(typeof navigator.locks?.request==='function')navigator.locks.request('frog-jumper-shop-economy',grant).catch(()=>{});
+    else grant();
+    window.setTimeout(()=>{achievementNotice='🎆 You earned the New Year Frog skin!';achievementNoticeTime=3.2;const ann=document.getElementById('achievement-announcement');if(ann)ann.textContent='You earned the New Year Frog skin!';},1200);
+  }
   function ensureFrogDropOverlay(){
     if(frogDropOverlayEl&&frogDropOverlayEl.isConnected)return frogDropOverlayEl;
     const el=document.createElement('div');
