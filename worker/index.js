@@ -1104,12 +1104,24 @@ export class FrogRoom {
     this.roomCreated = false;
     this.roomMode = "level";
     this.roomStartedAt = Date.now();
+    // Lobby race state (2026-12-28): the host is the first frog to connect
+    // (promoted to the longest-joined frog if the host leaves); raceStart
+    // is the shared GO time the host picked; finishes is the race's
+    // finish order. All three survive a Durable Object restart.
+    this.hostId = "";
+    this.raceStart = null;
+    this.finishes = [];
     this.ctx.blockConcurrencyWhile(async () => {
       this.roomCreated = (await this.ctx.storage.get("created")) === true;
       this.roomMode = (await this.ctx.storage.get("mode")) || "level";
       const savedStart = await this.ctx.storage.get("startedAt");
       if (Number.isFinite(savedStart)) this.roomStartedAt = savedStart;
       else if (this.roomCreated) await this.ctx.storage.put("startedAt", this.roomStartedAt);
+      this.hostId = (await this.ctx.storage.get("hostId")) || "";
+      const savedRace = await this.ctx.storage.get("raceStart");
+      if (Number.isFinite(savedRace)) this.raceStart = savedRace;
+      const savedFinishes = await this.ctx.storage.get("finishes");
+      if (Array.isArray(savedFinishes)) this.finishes = savedFinishes;
     });
   }
 
@@ -1135,6 +1147,10 @@ export class FrogRoom {
       this.roomCreated = true;
       this.roomMode = body.mode;
       this.roomStartedAt = Date.now();
+      this.hostId = "";
+      this.raceStart = null;
+      this.finishes = [];
+      await this.ctx.storage.delete(["hostId", "raceStart", "finishes", "joinSeq"]);
       await this.ctx.storage.put({ created: true, mode: body.mode, startedAt: this.roomStartedAt });
       await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
       return json({ ok: true, mode: body.mode });
@@ -1332,12 +1348,26 @@ export class FrogRoom {
         face: 1,
         updatedAt: 0,
       };
+      // Lobby host (2026-12-28): join order is kept so the host can be
+      // promoted fairly, and the first frog to connect becomes the host —
+      // in practice that is the room creator, who connects in the same
+      // click flow that created the room.
+      player.joinSeq = ((await this.ctx.storage.get("joinSeq")) || 0) + 1;
+      await this.ctx.storage.put("joinSeq", player.joinSeq);
+      if (!this.hostId) {
+        this.hostId = player.playerId;
+        await this.ctx.storage.put("hostId", this.hostId);
+      }
+      player.host = player.playerId === this.hostId;
       server.serializeAttachment(player);
       this.ctx.acceptWebSocket(server);
       const players = this.getPlayers();
       server.send(JSON.stringify({
         type: "welcome", playerId: player.playerId, players, capacity: roomCapacity(), owner: player.owner === true,
         roomElapsedMs: Math.max(0, Date.now() - this.roomStartedAt),
+        host: player.host === true, hostId: this.hostId,
+        raceStartElapsedMs: this.raceStart ? this.raceStart - this.roomStartedAt : null,
+        finishes: this.finishes,
       }));
       this.broadcast({ type: "player-joined", player: this.publicPlayer(player) }, server);
       await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
@@ -1348,7 +1378,7 @@ export class FrogRoom {
 
   publicPlayer(player) {
     return {
-      id: player.playerId, name: player.name, mode: player.mode, owner: player.owner === true,
+      id: player.playerId, name: player.name, mode: player.mode, owner: player.owner === true, host: player.host === true,
       levelIndex: player.levelIndex, x: player.x, y: player.y, face: player.face,
       skin: cleanSkin(player.skin), hat: cleanHat(player.hat),
     };
@@ -1427,6 +1457,32 @@ export class FrogRoom {
         if (!target?.joined || target.playerId !== targetId) continue;
         try { other.send(JSON.stringify({ type: "stomped", byId: player.playerId, byName: player.name })); } catch (_) { /* already gone */ }
       }
+    } else if (data.type === "start-race") {
+      // Lobby race start (2026-12-28): only the room host may start the
+      // race, and only once per room — the check lives here in the worker,
+      // not just in the client's hidden button. The worker picks one
+      // shared GO time a few seconds out and broadcasts it, so every
+      // client counts 3 · 2 · 1 against the same instant (sent both as an
+      // epoch time and as room-relative milliseconds, which is what the
+      // clients' synced room clock measures).
+      if (!player.host || this.raceStart) return;
+      this.raceStart = Date.now() + 3500;
+      await this.ctx.storage.put("raceStart", this.raceStart);
+      this.broadcast({ type: "race-start", startAt: this.raceStart, startElapsedMs: this.raceStart - this.roomStartedAt });
+    } else if (data.type === "finished") {
+      // Race finish (2026-12-28): the first time each frog reports
+      // finishing the level after GO, the worker records the finish
+      // order and tells the whole room. Infinite Explore has no finish
+      // line, so reports from those rooms are ignored. Like positions,
+      // finishes are client-reported; the worker keeps the order honest
+      // by accepting only one finish per frog, only after GO.
+      if (!this.raceStart || this.roomMode === "infinite") return;
+      if (Date.now() < this.raceStart - 1500) return;
+      if (this.finishes.some(f => f.id === player.playerId)) return;
+      const place = this.finishes.length + 1;
+      this.finishes.push({ id: player.playerId, name: player.name, place });
+      await this.ctx.storage.put("finishes", this.finishes);
+      this.broadcast({ type: "player-finished", playerId: player.playerId, name: player.name, place });
     } else if (data.type === "move") {
       const now = Date.now();
       if (now - (player.updatedAt || 0) < 70) return;
@@ -1454,6 +1510,32 @@ export class FrogRoom {
     const player = ws.deserializeAttachment();
     if (player?.joined) this.broadcast({ type: "player-left", playerId: player.playerId });
     const remaining = this.ctx.getWebSockets().filter(socket => socket !== ws && socket.deserializeAttachment()?.joined);
+    // Host promotion (2026-12-28): if the host leaves, the longest-joined
+    // remaining frog becomes the host so the lobby can still be started.
+    // If the room is empty the host seat is simply cleared.
+    if (player?.joined && player.host) {
+      if (remaining.length > 0) {
+        let promotedSocket = null;
+        let promoted = null;
+        for (const socket of remaining) {
+          const candidate = socket.deserializeAttachment();
+          if (candidate?.joined && (!promoted || (candidate.joinSeq || Infinity) < (promoted.joinSeq || Infinity))) {
+            promotedSocket = socket;
+            promoted = candidate;
+          }
+        }
+        if (promotedSocket && promoted) {
+          promoted.host = true;
+          promotedSocket.serializeAttachment(promoted);
+          this.hostId = promoted.playerId;
+          await this.ctx.storage.put("hostId", this.hostId);
+          this.broadcast({ type: "host-changed", hostId: this.hostId, player: this.publicPlayer(promoted) });
+        }
+      } else {
+        this.hostId = "";
+        await this.ctx.storage.delete("hostId");
+      }
+    }
     if (remaining.length === 0) await this.ctx.storage.setAlarm(Date.now() + 30 * 60 * 1000);
   }
   async webSocketError(ws) {
@@ -1479,6 +1561,10 @@ export class FrogRoom {
     }
     await this.ctx.storage.delete("created");
     await this.ctx.storage.delete("mode");
+    await this.ctx.storage.delete(["hostId", "raceStart", "finishes", "joinSeq"]);
     this.roomCreated = false;
+    this.hostId = "";
+    this.raceStart = null;
+    this.finishes = [];
   }
 }
