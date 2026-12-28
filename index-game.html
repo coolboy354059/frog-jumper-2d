@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — MULTIPLAYER RACE RESULTS: the first level each frog finishes after the host's GO is that frog's race finish. The worker keeps the finish order (one finish per frog, only after GO) and broadcasts it, and a results panel in the corner shows it live — 🏆 finished 1st, 🥈 2nd, 🥉 3rd, and so on. Infinite Explore has no finish line, so a GO there just starts free play and no results ever appear. -->
 <!-- CHANGE LOG: 2026-12-28 — MULTIPLAYER LOBBY + RACE START: creating or joining a room now lands in a lobby showing the room code, every frog who has joined, and the joined count, updating live as frogs come and go. The room host (the first frog in, or the longest-joined frog if the host leaves) sees a START RACE button; everyone else sees a waiting note, and the worker — not just the hidden button — enforces host-only starts. On start, the worker picks one shared GO time so all frogs count down 3, 2, 1 together and spawn into the level at the same moment. Joining a race that already started skips the lobby and hops straight in. -->
 <!-- CHANGE LOG: 2026-12-28 — ROOM HUD SHOWS THE REAL CAPACITY: the multiplayer room HUD now uses the capacity the worker sends in its welcome message instead of a hardcoded 10, so during the Big Frog Drop (cap 999) the player count reads correctly. Outside the event the worker still sends 10 and nothing changes. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP STOMP: during the event window only, landing on another player's frog in multiplayer eliminates them (Mario rules): the worker relays a stomp message and the victim respawns at the level start with a toast, while the stomper bounces and gets a crown toast. Remote frogs have no collision in this game, so the stomp is detected geometrically on the falling player's client, mirroring the slime-stomp test. -->
@@ -2832,6 +2833,8 @@
         multiplayerIsHost=message.host===true;
         multiplayerHostId=typeof message.hostId==='string'?message.hostId:'';
         raceStartElapsedMs=Number.isFinite(message.raceStartElapsedMs)?message.raceStartElapsedMs:null;
+        raceFinishes=Array.isArray(message.finishes)?message.finishes.filter(f=>f&&typeof f.name==='string'&&Number.isSafeInteger(f.place)).map(f=>({id:f.id,name:f.name,place:f.place})):[];
+        raceFinishes.sort((a,b)=>a.place-b.place);
         maybeGrantFrogDropRewards();
         beginMultiplayerRoom(mode);
       }else if(message.type==='player-joined'||message.type==='player-updated'||message.type==='player-moved'){
@@ -2848,6 +2851,11 @@
         for(const p of multiplayerPlayers.values())p.host=p.id===multiplayerHostId;
         if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
         if(state==='lobby')refreshMultiplayerLobby();
+      }
+      else if(message.type==='player-finished'){
+        if(!raceFinishes.some(f=>f.id===message.playerId))raceFinishes.push({id:message.playerId,name:message.name,place:message.place});
+        raceFinishes.sort((a,b)=>a.place-b.place);
+        drawRaceResults();
       }
       else if(message.type==='stomped'){frogDropGetStomped(message.byName);}
       else if(message.type==='kicked'){kickedByOwner(message.reason);}
@@ -3214,6 +3222,15 @@
     finishLevel(mathFeedback);
   }
   function finishLevel(mathFeedback){
+    // Multiplayer race (2026-12-28): the first level a frog finishes after
+    // the host's GO is their race finish — report it once and let the
+    // worker keep the order. finishLevel is the single funnel every
+    // finite mode reaches the portal (or the beaten boss) through, and
+    // Infinite Explore never calls it, so free play stays result-free.
+    if(multiplayerConnected&&raceStartElapsedMs!==null&&!raceFinishSent&&gameMode!=='infinite'&&multiplayerSocket&&multiplayerSocket.readyState===WebSocket.OPEN){
+      raceFinishSent=true;
+      try{multiplayerSocket.send(JSON.stringify({type:'finished'}));}catch(_){}
+    }
     showOverlay(levelIndex===currentModeTotalLevels()-1?'won':'levelComplete',{mathFeedback});
   }
   function checkpointOverlapsBossPatrol(x,y){
