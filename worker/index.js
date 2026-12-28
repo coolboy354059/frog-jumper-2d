@@ -4,6 +4,16 @@
  */
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_PLAYERS = 10;
+// Big Frog Drop live event (2026-12-28): during the event window the room
+// cap rises to 999 (effectively unlimited). Worker time is UTC, so the
+// window Dec 31 22:00 ET -> Jan 1 00:45 ET is 2027-01-01T03:00:00Z ->
+// 2027-01-01T05:45:00Z. Outside the window the normal cap applies exactly.
+const EVENT_CAP_START_MS = Date.parse("2027-01-01T03:00:00Z");
+const EVENT_CAP_END_MS = Date.parse("2027-01-01T05:45:00Z");
+const EVENT_MAX_PLAYERS = 999;
+function roomCapacity(now = Date.now()) {
+  return now >= EVENT_CAP_START_MS && now < EVENT_CAP_END_MS ? EVENT_MAX_PLAYERS : MAX_PLAYERS;
+}
 const MAX_NAME_LENGTH = 16;
 const TICKET_TTL_MS = 60_000;
 const JOIN_RATE_WINDOW_MS = 60_000;
@@ -1052,7 +1062,7 @@ export default {
         });
         if (response.status === 409) continue;
         if (!response.ok) return json({ error: "Could not create a room. Please try again." }, 503, headers);
-        return json({ code, mode, capacity: MAX_PLAYERS }, 201, headers);
+        return json({ code, mode, capacity: roomCapacity() }, 201, headers);
       }
       return json({ error: "Could not find an unused room code. Please try again." }, 503, headers);
     }
@@ -1265,8 +1275,9 @@ export class FrogRoom {
       if (pendingForIp >= MAX_PENDING_TICKETS_PER_IP) {
         return json({ error: "Too many join tries. Wait a minute and try again." }, 429);
       }
-      if (await this.countReservations() >= MAX_PLAYERS) {
-        return json({ error: "This room is full (10/10 players)." }, 409);
+      const capacity = roomCapacity();
+      if (await this.countReservations() >= capacity) {
+        return json({ error: "This room is full (" + capacity + "/" + capacity + " players)." }, 409);
       }
       const token = crypto.randomUUID();
       await this.ctx.storage.put("ticket:" + token, {
@@ -1275,12 +1286,12 @@ export class FrogRoom {
       });
       // Two joins at the same moment can both pass the first count, so count
       // again with this ticket included and give the spot back if it overfilled.
-      if (await this.countReservations() > MAX_PLAYERS) {
+      if (await this.countReservations() > capacity) {
         await this.ctx.storage.delete("ticket:" + token);
-        return json({ error: "This room is full (10/10 players)." }, 409);
+        return json({ error: "This room is full (" + capacity + "/" + capacity + " players)." }, 409);
       }
       await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
-      return json({ token, name, mode: this.roomMode, capacity: MAX_PLAYERS });
+      return json({ token, name, mode: this.roomMode, capacity });
     }
 
     if (url.pathname === "/connect" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
@@ -1291,13 +1302,14 @@ export class FrogRoom {
         return json({ error: "Join ticket expired. Please join the room again." }, 401);
       }
       const active = this.ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.joined).length;
-      if (active >= MAX_PLAYERS) return json({ error: "This room is full (10/10 players)." }, 409);
+      const connectCapacity = roomCapacity();
+      if (active >= connectCapacity) return json({ error: "This room is full (" + connectCapacity + "/" + connectCapacity + " players)." }, 409);
       await this.ctx.storage.delete("ticket:" + token);
       // If the room filled while the ticket was being used, hand the ticket
       // back so the player can retry instead of joining all over again.
-      if (this.ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.joined).length >= MAX_PLAYERS) {
+      if (this.ctx.getWebSockets().filter(ws => ws.deserializeAttachment()?.joined).length >= connectCapacity) {
         await this.ctx.storage.put("ticket:" + token, ticket);
-        return json({ error: "This room is full (10/10 players)." }, 409);
+        return json({ error: "This room is full (" + connectCapacity + "/" + connectCapacity + " players)." }, 409);
       }
 
       const pair = new WebSocketPair();
@@ -1321,7 +1333,7 @@ export class FrogRoom {
       this.ctx.acceptWebSocket(server);
       const players = this.getPlayers();
       server.send(JSON.stringify({
-        type: "welcome", playerId: player.playerId, players, capacity: MAX_PLAYERS, owner: player.owner === true,
+        type: "welcome", playerId: player.playerId, players, capacity: roomCapacity(), owner: player.owner === true,
         roomElapsedMs: Math.max(0, Date.now() - this.roomStartedAt),
       }));
       this.broadcast({ type: "player-joined", player: this.publicPlayer(player) }, server);
