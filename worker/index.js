@@ -55,7 +55,9 @@ function corsHeaders(request, env) {
     "access-control-allow-methods": "GET,POST,OPTIONS",
     // x-frog-pin must be listed or browsers block the PIN-header fetches
     // (profile load + owner ban list) at the CORS preflight (2026-12-15).
-    "access-control-allow-headers": "content-type, x-frog-pin",
+    // The x-frog-device* headers (linked devices, 2026-12-27) need the
+    // same treatment or every device-carrying fetch dies at preflight.
+    "access-control-allow-headers": "content-type, x-frog-pin, x-frog-device, x-frog-device-label, x-frog-device-os",
     "access-control-max-age": "86400",
     "vary": "Origin",
   };
@@ -104,6 +106,46 @@ async function ipBanHash(ip) {
   const data = new TextEncoder().encode("frogjumper-ip:" + String(ip || "unknown"));
   const digest = await crypto.subtle.digest("SHA-256", data);
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+// ===== Frog Name devices (2026-12-27): a PIN-locked frog name can link
+// trusted devices. The client generates a device id + a 128-bit random
+// secret and presents them as "x-frog-device: <id>:<secret>" (plus a
+// human label and an OS string in their own headers). The profile stores
+// only the SHA-256 of the secret. A matching device credential can read
+// and write THAT profile — it is never an owner credential: isOwnerRequest
+// and every ban/owner gate stay PIN-only. Registration happens only on
+// PIN-proven requests, and a stored secret hash is never replaced, so a
+// device credential cannot rotate itself (or any device) without the PIN.
+const MAX_DEVICES = 10;
+const DEVICE_OSES = new Set(["Windows", "Mac", "Android", "iOS", "Linux", "ChromeOS", "Other"]);
+function cleanDeviceText(value, max) {
+  return [...String(value || "").replace(/[<>\u0000-\u001f]/g, "").trim()].slice(0, max).join("");
+}
+async function hashDeviceSecret(secret) {
+  const data = new TextEncoder().encode("frogjumper-device:" + String(secret || ""));
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashSecurityAnswer(name, answer) {
+  const normalized = String(answer == null ? "" : answer).trim().toLowerCase();
+  const data = new TextEncoder().encode("frogjumper:" + String(name || "").toLowerCase() + ":answer:" + normalized);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function deviceCredFrom(request) {
+  const raw = request.headers.get("x-frog-device") || "";
+  const idx = raw.indexOf(":");
+  if (idx < 0) return null;
+  const id = raw.slice(0, idx);
+  const secret = raw.slice(idx + 1);
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(id) || !/^[0-9a-f]{32,64}$/.test(secret)) return null;
+  const osRaw = request.headers.get("x-frog-device-os") || "";
+  return {
+    id,
+    secret,
+    label: cleanDeviceText(request.headers.get("x-frog-device-label") || "", 48),
+    os: DEVICE_OSES.has(osRaw) ? osRaw : "",
+  };
 }
 async function isOwnerRequest(env, name, pin, ip) {
   if (!env.LEVELS || !name || name.toLowerCase() !== OWNER_NAME || !validPinFormat(pin)) return false;
@@ -332,6 +374,141 @@ export default {
     function isWeakPin(pin) {
       return /^(\d)\1{3}$/.test(pin) || pin === "1234" || pin === "4321";
     }
+    // Device records on a profile (2026-12-27): normalize whatever is
+    // stored into clean {id, label, os, secretHash, createdAt,
+    // lastSeenAt, lastIp} entries. secretHash never leaves the server.
+    function cleanDeviceList(value) {
+      if (!Array.isArray(value)) return [];
+      const out = [];
+      for (const d of value) {
+        if (!d || typeof d !== "object" || Array.isArray(d)) continue;
+        if (typeof d.id !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(d.id)) continue;
+        if (typeof d.secretHash !== "string" || !/^[0-9a-f]{64}$/.test(d.secretHash)) continue;
+        out.push({
+          id: d.id,
+          label: cleanDeviceText(d.label, 48) || "Browser",
+          os: DEVICE_OSES.has(d.os) ? d.os : "",
+          secretHash: d.secretHash,
+          createdAt: Number.isSafeInteger(d.createdAt) ? d.createdAt : 0,
+          lastSeenAt: Number.isSafeInteger(d.lastSeenAt) ? d.lastSeenAt : 0,
+          lastIp: typeof d.lastIp === "string" ? d.lastIp.slice(0, 64) : "",
+        });
+      }
+      return out.slice(0, MAX_DEVICES);
+    }
+    function publicDevices(profile) {
+      return cleanDeviceList(profile && profile.devices).map((d) => ({
+        id: d.id, label: d.label, os: d.os, lastIp: d.lastIp, createdAt: d.createdAt, lastSeenAt: d.lastSeenAt,
+      }));
+    }
+    // Frog Jumper Security questions (2026-12-27): question texts are
+    // stored plainly, answers only as hashes (see hashSecurityAnswer).
+    function cleanSecurity(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      const q1 = cleanDeviceText(value.q1, 120);
+      const q2 = cleanDeviceText(value.q2, 120);
+      if (!q1 || !q2) return null;
+      if (!/^[0-9a-f]{64}$/.test(value.a1Hash || "") || !/^[0-9a-f]{64}$/.test(value.a2Hash || "")) return null;
+      return { q1, a1Hash: value.a1Hash, q2, a2Hash: value.a2Hash };
+    }
+    function publicSecurity(profile) {
+      const sec = cleanSecurity(profile && profile.security);
+      return sec ? { set: true, q1: sec.q1, q2: sec.q2 } : { set: false };
+    }
+    // A pending device security challenge lives on the profile record:
+    // {deviceId, questionIndex, expiresAt, tries}. Five minutes to
+    // answer; three wrong answers unlink the device (see the
+    // /security-answer endpoint below).
+    const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+    function cleanChallenge(value) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+      if (typeof value.deviceId !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(value.deviceId)) return null;
+      if (!Number.isSafeInteger(value.expiresAt) || value.expiresAt <= Date.now()) return null;
+      return {
+        deviceId: value.deviceId,
+        questionIndex: value.questionIndex === 1 ? 1 : 0,
+        expiresAt: value.expiresAt,
+        tries: Number.isSafeInteger(value.tries) ? Math.min(3, Math.max(0, value.tries)) : 0,
+      };
+    }
+    function issueChallenge(profile, deviceId) {
+      const sec = cleanSecurity(profile.security);
+      const active = cleanChallenge(profile.deviceChallenge);
+      if (active && active.deviceId === deviceId) {
+        return active.questionIndex === 1 ? sec.q2 : sec.q1;
+      }
+      const idx = crypto.getRandomValues(new Uint8Array(1))[0] % 2;
+      profile.deviceChallenge = { deviceId, questionIndex: idx, expiresAt: Date.now() + CHALLENGE_TTL_MS, tries: 0 };
+      return idx === 1 ? sec.q2 : sec.q1;
+    }
+    // Match a presented device credential against a profile. Returns
+    // null when the credential is absent, unknown, or its secret does
+    // not match; otherwise {device, challenge}. challenge is true when
+    // the secret is right but the presented OS differs from the OS the
+    // device was verified with — device trust alone is then not enough
+    // (Frog Jumper Security, 2026-12-27). IP changes never challenge.
+    async function matchDevice(profile, cred) {
+      if (!cred) return null;
+      const rec = cleanDeviceList(profile && profile.devices).find((d) => d.id === cred.id);
+      if (!rec) return null;
+      if ((await hashDeviceSecret(cred.secret)) !== rec.secretHash) return null;
+      const challenge = Boolean(cred.os && rec.os && cred.os !== rec.os);
+      return { device: rec, challenge };
+    }
+    // Refresh a matched device after a successful DEVICE-secret auth:
+    // last-seen time and IP, and a first OS baseline fill. The stored OS
+    // is never overwritten here — an OS change is exactly what triggers
+    // a challenge, and only a PIN proof or a passed challenge moves it.
+    function touchDevice(profile, rec, cred, ip) {
+      const devices = cleanDeviceList(profile.devices);
+      const target = devices.find((d) => d.id === rec.id);
+      if (!target) return false;
+      let changed = false;
+      const now = Date.now();
+      if (now - target.lastSeenAt > 60_000) { target.lastSeenAt = now; changed = true; }
+      const ipText = String(ip || "").slice(0, 64);
+      if (ipText && target.lastIp !== ipText) { target.lastIp = ipText; changed = true; }
+      if (!target.os && cred.os) { target.os = cred.os; changed = true; }
+      if (cred.label && target.label !== cred.label) { target.label = cred.label; changed = true; }
+      if (changed) profile.devices = devices;
+      return changed;
+    }
+    // Register or refresh the presented device on a PIN-proven request
+    // (the PIN is the master key: proving it also re-verifies the
+    // device, silently moving its OS/IP baseline and clearing any
+    // pending challenge for it). Returns "cap" when a NEW device would
+    // exceed MAX_DEVICES — the caller answers 409; registrations are
+    // never silently dropped or rotated.
+    async function registerOrTouchDevice(profile, cred, ip) {
+      if (!cred) return "none";
+      const devices = cleanDeviceList(profile.devices);
+      profile.devices = devices;
+      const rec = devices.find((d) => d.id === cred.id);
+      const now = Date.now();
+      if (rec) {
+        if ((await hashDeviceSecret(cred.secret)) !== rec.secretHash) return "none";
+        let changed = false;
+        if (now - rec.lastSeenAt > 60_000) { rec.lastSeenAt = now; changed = true; }
+        const ipText = String(ip || "").slice(0, 64);
+        if (ipText && rec.lastIp !== ipText) { rec.lastIp = ipText; changed = true; }
+        if (cred.os && rec.os !== cred.os) { rec.os = cred.os; changed = true; }
+        if (cred.label && rec.label !== cred.label) { rec.label = cred.label; changed = true; }
+        const ch = cleanChallenge(profile.deviceChallenge);
+        if (ch && ch.deviceId === cred.id) { profile.deviceChallenge = null; changed = true; }
+        return changed ? "changed" : "none";
+      }
+      if (devices.length >= MAX_DEVICES) return "cap";
+      devices.push({
+        id: cred.id,
+        label: cred.label || "Browser",
+        os: cred.os || "",
+        secretHash: await hashDeviceSecret(cred.secret),
+        createdAt: now,
+        lastSeenAt: now,
+        lastIp: String(ip || "").slice(0, 64),
+      });
+      return "changed";
+    }
     function cleanShopSave(value) {
       if (!value || typeof value !== "object" || Array.isArray(value)) return null;
       const ids = (list, cap) => Array.isArray(list)
@@ -388,8 +565,8 @@ export default {
         visitedPlatforms: [...new Set([...(Array.isArray(existingAch.visitedPlatforms) ? existingAch.visitedPlatforms : []), ...(Array.isArray(incomingAch.visitedPlatforms) ? incomingAch.visitedPlatforms : [])])].slice(0, 100),
       };
     }
-    function publicProfile(profile) {
-      return {
+    function publicProfile(profile, authed = false) {
+      const pub = {
         name: profile.name,
         coins: profile.coins,
         coinsEarned: Number.isSafeInteger(profile.coinsEarned) ? profile.coinsEarned : profile.coins,
@@ -399,6 +576,15 @@ export default {
         pinSet: Boolean(profile.pinHash),
         updatedAt: profile.updatedAt,
       };
+      // Linked devices + security question texts are owner-only data:
+      // they ride along only on responses the requester authenticated
+      // for (PIN or a linked device). Locked/unauthed responses keep
+      // exactly their old shape, and answer/secret hashes never leave.
+      if (authed) {
+        pub.devices = publicDevices(profile);
+        pub.security = publicSecurity(profile);
+      }
+      return pub;
     }
     if (url.pathname === "/profile" && request.method === "POST") {
       if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
@@ -429,20 +615,45 @@ export default {
       let existing = null;
       const existingRaw = await env.LEVELS.get(key);
       if (existingRaw) { try { existing = JSON.parse(existingRaw); } catch { existing = null; } }
-      // PIN gate: a locked profile only accepts writes that present its PIN.
+      // PIN gate: a locked profile only accepts writes that present its
+      // PIN — or a linked device's credential (2026-12-27). A device
+      // credential never counts as the PIN itself: changing/removing
+      // the PIN and setting security questions stay PIN-only below.
       let pinVerified = false;
+      let deviceVerified = false;
+      let matchedDevice = null;
+      const cred = deviceCredFrom(request);
+      const requestIp = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
       if (existing && existing.pinHash) {
-        const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+        const ip = requestIp;
         const pinOk = pin !== "" && (await frogPinHash(rawName, pin)) === existing.pinHash;
         if (pinOk) {
           pinVerified = true;
           await pinRecordSuccess(env, rawName, ip);
-        } else if ((await pinLocked(env, rawName, ip)) || (await pinNameLocked(env, rawName, ip))) {
-          return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
         } else {
-          if (pin) await pinRecordFail(env, rawName, ip);
-          return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
+          const match = await matchDevice(existing, cred);
+          if (match && !match.challenge) {
+            deviceVerified = true;
+            matchedDevice = match.device;
+          } else if (match && match.challenge && cleanSecurity(existing.security)) {
+            // A linked device whose OS changed: park a security
+            // challenge on the profile and refuse the write until the
+            // challenge is answered (see /security-answer).
+            const question = issueChallenge(existing, match.device.id);
+            await env.LEVELS.put(key, JSON.stringify(existing));
+            return json({ error: "Security check", securityCheck: true, question }, 403, headers);
+          } else if ((await pinLocked(env, rawName, ip)) || (await pinNameLocked(env, rawName, ip))) {
+            return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
+          } else {
+            if (pin) await pinRecordFail(env, rawName, ip);
+            return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
+          }
         }
+      }
+      // Setting/changing security questions requires the PIN itself —
+      // a linked device alone is not enough (2026-12-27).
+      if (body.security !== undefined && existing && existing.pinHash && !pinVerified) {
+        return json({ error: "Setting security questions needs your PIN.", pinRequired: true }, 403, headers);
       }
       // A stored stamp further than the skew window ahead of the server
       // clock cannot be a real save time (a fast clock, or the old
@@ -450,7 +661,7 @@ export default {
       // no stamp at all and let this write heal the profile (#119/#107).
       const existingTs = existing && Number.isSafeInteger(existing.updatedAt) && existing.updatedAt <= serverNow + MAX_PROFILE_TS_SKEW_MS ? existing.updatedAt : 0;
       if (existing && ts < existingTs) {
-        return json({ ...publicProfile(existing), stale: true }, 200, headers);
+        return json({ ...publicProfile(existing, pinVerified || deviceVerified), stale: true }, 200, headers);
       }
       // Coin counters (#104): the writer's implied lifetime earnings are
       // its balance + its lifetime spend. Writers that predate the
@@ -473,19 +684,57 @@ export default {
         shop: mergeShopSave(existing ? existing.shop || null : null, shop),
         achievements: mergeAchievementSave(existing ? existing.achievements || null : null, achievements),
         pinHash: existing && existing.pinHash ? existing.pinHash : null,
+        devices: existing ? cleanDeviceList(existing.devices) : [],
+        security: existing ? cleanSecurity(existing.security) : null,
+        deviceChallenge: existing ? cleanChallenge(existing.deviceChallenge) : null,
         // Store the stamp in server time (never the future), so even a
         // clamped write cannot reject the next honest write (#119).
         updatedAt: Math.min(ts, serverNow),
       };
       // Setting the PIN is allowed on an unlocked profile, or on a locked
       // one when the current PIN was presented above (change-PIN case).
-      if (newPin) profile.pinHash = await frogPinHash(rawName, newPin);
+      // A device-only write can never move the PIN (2026-12-27).
+      let newPinApplied = false;
+      if (newPin && (pinVerified || !existing || !existing.pinHash)) {
+        profile.pinHash = await frogPinHash(rawName, newPin);
+        newPinApplied = true;
+      }
       // Removing the PIN (2026-12-26, fixes #105): only when the current
       // PIN was verified by the gate above. Until now a blank newPin just
       // kept the old hash, so a set PIN could never be removed at all.
-      else if (body.removePin === true && pinVerified) profile.pinHash = null;
+      // Removing the PIN also unlinks every device (2026-12-27): the
+      // links were trusted through that PIN, and an unlocked name has
+      // no lock left for a device credential to bypass.
+      else if (body.removePin === true && pinVerified) {
+        profile.pinHash = null;
+        profile.devices = [];
+        profile.deviceChallenge = null;
+      }
+      // Security questions (2026-12-27): a PIN-proven write may carry
+      // raw answers; they are hashed before storage, never returned.
+      if (body.security !== undefined) {
+        const s = body.security && typeof body.security === "object" && !Array.isArray(body.security) ? body.security : {};
+        const q1 = cleanDeviceText(s.q1, 120);
+        const q2 = cleanDeviceText(s.q2, 120);
+        const a1 = String(s.a1 == null ? "" : s.a1).trim().toLowerCase();
+        const a2 = String(s.a2 == null ? "" : s.a2).trim().toLowerCase();
+        if (!q1 || !q2 || a1.length < 2 || a2.length < 2) {
+          return json({ error: "Security questions need two questions and answers of at least 2 characters." }, 400, headers);
+        }
+        profile.security = { q1, a1Hash: await hashSecurityAnswer(rawName, a1), q2, a2Hash: await hashSecurityAnswer(rawName, a2) };
+      }
+      // Device bookkeeping (2026-12-27): a PIN-proven request registers
+      // or refreshes the presented device; a device-proven request only
+      // refreshes its own last-seen/IP.
+      if (cred && (pinVerified || newPinApplied)) {
+        if ((await registerOrTouchDevice(profile, cred, requestIp)) === "cap") {
+          return json({ error: "This frog name already has 10 linked devices. Unlink one first." }, 409, headers);
+        }
+      } else if (deviceVerified && matchedDevice) {
+        touchDevice(profile, matchedDevice, cred, requestIp);
+      }
       await env.LEVELS.put(key, JSON.stringify(profile));
-      return json(publicProfile(profile), 200, headers);
+      return json(publicProfile(profile, pinVerified || deviceVerified || newPinApplied), 200, headers);
     }
 
     // ===== Visit counter: the game pings POST /visit once per open; counts
@@ -534,26 +783,158 @@ export default {
       if (!raw) return json({ name: wanted, coins: null }, 404, headers);
       try {
         const profile = JSON.parse(raw);
-        // PIN gate: a locked profile only gives its save to the PIN owner.
-        // The PIN travels in the x-frog-pin header (never the URL); the
-        // ?pin= fallback stays only for older cached game copies.
+        // PIN gate: a locked profile only gives its save to the PIN
+        // owner — or to a linked device (2026-12-27). The PIN travels
+        // in the x-frog-pin header (never the URL); the ?pin= fallback
+        // stays only for older cached game copies.
         if (profile.pinHash) {
           const pin = cleanPin(request.headers.get("x-frog-pin") || url.searchParams.get("pin"));
           const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+          const cred = deviceCredFrom(request);
           const pinOk = pin !== "" && (await frogPinHash(wanted, pin)) === profile.pinHash;
           if (pinOk) {
             await pinRecordSuccess(env, wanted, ip);
-          } else if ((await pinLocked(env, wanted, ip)) || (await pinNameLocked(env, wanted, ip))) {
-            return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
-          } else {
-            if (pin) await pinRecordFail(env, wanted, ip);
-            return json({ name: profile.name, pinRequired: true, pinSet: true }, 403, headers);
+            // A PIN-proven read registers or refreshes the presented
+            // device; a NEW device beyond the cap is refused (409).
+            const reg = await registerOrTouchDevice(profile, cred, ip);
+            if (reg === "cap") {
+              return json({ error: "This frog name already has 10 linked devices. Unlink one first." }, 409, headers);
+            }
+            if (reg === "changed") await env.LEVELS.put("profile:" + wanted.toLowerCase(), JSON.stringify(profile));
+            return json(publicProfile(profile, true), 200, headers);
           }
+          const match = await matchDevice(profile, cred);
+          if (match && !match.challenge) {
+            if (touchDevice(profile, match.device, cred, ip)) {
+              await env.LEVELS.put("profile:" + wanted.toLowerCase(), JSON.stringify(profile));
+            }
+            return json(publicProfile(profile, true), 200, headers);
+          }
+          if (match && match.challenge && cleanSecurity(profile.security)) {
+            // Linked device, new OS, questions on file: challenge —
+            // the read does not happen until the answer checks out.
+            const question = issueChallenge(profile, match.device.id);
+            await env.LEVELS.put("profile:" + wanted.toLowerCase(), JSON.stringify(profile));
+            return json({ error: "Security check", securityCheck: true, question }, 403, headers);
+          }
+          if ((await pinLocked(env, wanted, ip)) || (await pinNameLocked(env, wanted, ip))) {
+            return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
+          }
+          if (pin) await pinRecordFail(env, wanted, ip);
+          return json({ name: profile.name, pinRequired: true, pinSet: true }, 403, headers);
         }
         return json(publicProfile(profile), 200, headers);
       } catch {
         return json({ error: "Profile data is broken." }, 500, headers);
       }
+    }
+
+    // ===== Unlink a device (2026-12-27): PIN-only. The PIN may travel
+    // in the x-frog-pin header or the JSON body, and is checked exactly
+    // like a profile write, brute-force gate included.
+    const unlinkMatch = /^\/profile\/(.+)\/devices\/unlink$/.exec(url.pathname);
+    if (unlinkMatch && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
+      let wanted = "";
+      try { wanted = cleanNameText(decodeURIComponent(unlinkMatch[1])); } catch { wanted = ""; }
+      if (!wanted) return json({ error: "Choose a frog name first." }, 400, headers);
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object." }, 400, headers);
+      const deviceId = String(body.deviceId || "");
+      if (!/^[A-Za-z0-9_-]{8,64}$/.test(deviceId)) return json({ error: "Device id is not valid." }, 400, headers);
+      const key = "profile:" + wanted.toLowerCase();
+      const raw = await env.LEVELS.get(key);
+      if (!raw) return json({ error: "Profile not found." }, 404, headers);
+      let profile = null;
+      try { profile = JSON.parse(raw); } catch { profile = null; }
+      if (!profile) return json({ error: "Profile data is broken." }, 500, headers);
+      if (profile.pinHash) {
+        const pin = cleanPin(request.headers.get("x-frog-pin") || body.pin);
+        const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+        const pinOk = pin !== "" && (await frogPinHash(wanted, pin)) === profile.pinHash;
+        if (pinOk) {
+          await pinRecordSuccess(env, wanted, ip);
+        } else if ((await pinLocked(env, wanted, ip)) || (await pinNameLocked(env, wanted, ip))) {
+          return json({ error: "Too many wrong PIN tries. Wait a few minutes and try again." }, 429, headers);
+        } else {
+          if (pin) await pinRecordFail(env, wanted, ip);
+          return json({ error: "That frog name is locked with a different PIN.", pinRequired: true }, 403, headers);
+        }
+      }
+      profile.devices = cleanDeviceList(profile.devices).filter((d) => d.id !== deviceId);
+      const ch = cleanChallenge(profile.deviceChallenge);
+      if (ch && ch.deviceId === deviceId) profile.deviceChallenge = null;
+      await env.LEVELS.put(key, JSON.stringify(profile));
+      return json({ devices: publicDevices(profile) }, 200, headers);
+    }
+
+    // ===== Answer a device security challenge (2026-12-27): the
+    // challenged device proves itself with its own credential plus one
+    // of the profile's security answers. A correct answer moves the
+    // device's OS/IP baseline to the presented values and clears the
+    // challenge; three wrong answers unlink the device, and re-linking
+    // then needs the PIN again.
+    const answerMatch = /^\/profile\/(.+)\/security-answer$/.exec(url.pathname);
+    if (answerMatch && request.method === "POST") {
+      if (!env.LEVELS) return json({ error: "Profile storage is not set up yet." }, 503, headers);
+      let wanted = "";
+      try { wanted = cleanNameText(decodeURIComponent(answerMatch[1])); } catch { wanted = ""; }
+      if (!wanted) return json({ error: "Choose a frog name first." }, 400, headers);
+      const body = await readJsonObject(request);
+      if (!body) return json({ error: "Send a JSON object." }, 400, headers);
+      const cred = deviceCredFrom(request);
+      const deviceId = String(body.deviceId || "");
+      if (!cred || cred.id !== deviceId) return json({ error: "Device check failed." }, 403, headers);
+      const key = "profile:" + wanted.toLowerCase();
+      const raw = await env.LEVELS.get(key);
+      if (!raw) return json({ error: "Profile not found." }, 404, headers);
+      let profile = null;
+      try { profile = JSON.parse(raw); } catch { profile = null; }
+      if (!profile) return json({ error: "Profile data is broken." }, 500, headers);
+      const sec = cleanSecurity(profile.security);
+      const ch = cleanChallenge(profile.deviceChallenge);
+      if (!sec || !ch || ch.deviceId !== deviceId) {
+        // No live challenge for this device (never issued, already
+        // answered, or expired): clear any stale record and say so.
+        if (profile.deviceChallenge) {
+          profile.deviceChallenge = null;
+          await env.LEVELS.put(key, JSON.stringify(profile));
+        }
+        return json({ error: "That security check expired. Sync again to get a new one." }, 400, headers);
+      }
+      const devices = cleanDeviceList(profile.devices);
+      const rec = devices.find((d) => d.id === deviceId);
+      if (!rec) {
+        profile.deviceChallenge = null;
+        await env.LEVELS.put(key, JSON.stringify(profile));
+        return json({ error: "That security check expired. Sync again to get a new one." }, 400, headers);
+      }
+      if ((await hashDeviceSecret(cred.secret)) !== rec.secretHash) {
+        return json({ error: "Device check failed." }, 403, headers);
+      }
+      const answer = String(body.answer == null ? "" : body.answer);
+      if (!answer.trim()) return json({ error: "Type your answer first." }, 400, headers);
+      const answerHash = await hashSecurityAnswer(wanted, answer);
+      const ip = request.headers.get("CF-Connecting-IP") || request.headers.get("x-forwarded-for") || "unknown";
+      if (answerHash === sec.a1Hash || answerHash === sec.a2Hash) {
+        if (cred.os) rec.os = cred.os;
+        rec.lastIp = String(ip).slice(0, 64);
+        rec.lastSeenAt = Date.now();
+        profile.devices = devices;
+        profile.deviceChallenge = null;
+        await env.LEVELS.put(key, JSON.stringify(profile));
+        return json({ ok: true, devices: publicDevices(profile) }, 200, headers);
+      }
+      ch.tries += 1;
+      if (ch.tries >= 3) {
+        profile.devices = devices.filter((d) => d.id !== deviceId);
+        profile.deviceChallenge = null;
+        await env.LEVELS.put(key, JSON.stringify(profile));
+        return json({ error: "Too many wrong answers — this device was unlinked. Enter your PIN to link it again.", unlinked: true }, 403, headers);
+      }
+      profile.deviceChallenge = ch;
+      await env.LEVELS.put(key, JSON.stringify(profile));
+      return json({ error: "Wrong answer.", securityCheck: true, question: ch.questionIndex === 1 ? sec.q2 : sec.q1, triesLeft: 3 - ch.tries }, 403, headers);
     }
 
     // ===== Owner ban list (2026-12-14): only the PIN-verified owner can
