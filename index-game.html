@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — THE BIG FROG DROP EVENT BANNER: the main menu now shows a banner for the New Year's Eve live event with a live countdown to the start (Dec 31, 10 PM ET). While the party is on (until 12:45 AM ET) the banner switches to say the event is live, and after that it hides itself completely. Display only — it never changes gameplay, saving, or multiplayer. -->
 <!-- CHANGE LOG: 2026-12-28 — RAM LABEL HONESTY FIX: the LINKED DEVICES hardware line now labels the RAM figure as a browser guess (like '4 GB RAM (browser guess)'). Browsers only report a rounded-down bucket for device memory on purpose, so an 8 GB machine commonly shows 4 — the number is the browser's estimate, never the machine's exact RAM. Display-only change; stored values are unchanged. -->
 <!-- CHANGE LOG: 2026-12-28 — LINKED DEVICES SAVE SCREEN SIZE + RAM: each linked device now also remembers the screen size (from the Screen API) and how much RAM the browser reports (navigator.deviceMemory where available, otherwise 'unknown' — never a made-up number). The game sends them as x-frog-device-screen / x-frog-device-ram headers on cloud profile calls; the worker sanitizes them ('unknown' for anything unexpected), stores them on the device record at link time, refreshes them on later syncs, and returns them only on authenticated profile responses. The 🐸 FROG NAME screen's LINKED DEVICES rows show them (like '1920x1080 · 8 GB RAM', or 'Screen unknown' / 'RAM unknown'). They are information only — they never affect sign-in or the OS security check. -->
 <!-- CHANGE LOG: 2026-12-27 — FROG NAME DEVICES + FROG JUMPER SECURITY: a frog name can now link trusted devices. Each browser gets its own device identity (frogJumperDevice in localStorage) and sends it on cloud profile calls; once the PIN is proven from a browser, the worker links that device and later syncs on it need no PIN. The 🐸 FROG NAME screen gains a LINKED DEVICES list (label, OS, last IP, linked + last-used dates, THIS DEVICE marker, PIN-gated UNLINK buttons) and a FROG JUMPER SECURITY section for two security questions (set with the PIN; the worker stores only answer hashes). If a linked device's OS changes, syncs pause until one question is answered correctly in the new security-check panel — three wrong answers unlink the device. Worker: devices + security on /profile, new /profile/<name>/devices/unlink and /profile/<name>/security-answer endpoints; owner powers stay PIN-only. -->
@@ -127,7 +128,12 @@
   .maintenance-screen[hidden]{display:none}
   .maintenance-card{width:min(100%,460px);padding:30px 24px;border:1px solid #ffffff30;border-radius:22px;background:#102b36;box-shadow:0 24px 80px #0008}
   .maintenance-icon{font-size:56px;line-height:1.2}.maintenance-card h2{margin:10px 0;font-size:clamp(28px,7vw,42px);letter-spacing:-.04em}.maintenance-card p{margin:0;color:#d2e8e0;font-size:16px;line-height:1.6}
-  .big-frog{font-size:clamp(36px,8vw,62px);line-height:1;margin-bottom:4px}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
+  .big-frog{font-size:clamp(36px,8vw,62px);line-height:1;margin-bottom:4px}
+  .frog-drop-banner{margin:14px 0 2px;padding:12px 14px;border-radius:14px;border:1px solid rgba(136,223,255,.45);background:linear-gradient(180deg,#173b45,#102b36);box-shadow:inset 0 1px rgba(255,255,255,.15)}
+  .frog-drop-banner .fdb-title{font-weight:1000;font-size:15px;line-height:1.35;color:#effff8}
+  .frog-drop-banner .fdb-count{margin-top:5px;font-weight:900;font-size:13px;letter-spacing:.06em;color:#88dfff}
+  .frog-drop-banner.live{border-color:#ed171f}
+  .frog-drop-banner.live .fdb-title{color:#ffd65c}.overlay-card h2{margin:0;font-size:clamp(24px,4vw,38px);line-height:1.05;letter-spacing:-.05em}.overlay-card p{color:#d8eee9;margin:12px 0 0;line-height:1.5;font-size:15px}.button-row{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:18px}.action{cursor:pointer;border:none;border-radius:999px;padding:11px 18px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;font-size:11px;transition:transform .12s ease,filter .12s ease;background:#7bd1a0;color:#093121}.action.primary{background:linear-gradient(180deg,#d5ff7d,#9de053);color:#1d3603;box-shadow:0 10px 25px rgba(159,224,83,.25)}.action.secondary{background:linear-gradient(180deg,#eff8ff,#bfdff5);color:#143547}.action.ghost{background:rgba(255,255,255,.06);color:#ebfffa;border:1px solid rgba(255,255,255,.12)}.action:active{transform:translateY(1px) scale(.98)}
   .below{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin:11px 2px 0;color:#c4ddd5;font-size:12px}.key{display:inline-grid;place-items:center;min-width:26px;height:26px;padding:0 7px;border-radius:8px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);font-weight:900;color:#f5fff9}
   .shop-card{max-height:90%;overflow:auto}
   .wallet-line{font-size:18px!important;margin:8px 0 14px!important;color:#ffe28a!important}
@@ -2670,6 +2676,7 @@
       adLink.href='assets/frog-jumper-ad.mp4';
       adLink.textContent='Watch Frog Jumper Ad';
       overlay.querySelector('.button-row').append(racingLink,podcastLink,adLink);
+      attachFrogDropBanner();
     }
     content.buttons.forEach((b,i)=>overlay.querySelector(`[data-action="${i}"]`).addEventListener('click',b[2]));
     activateOverlayDialog(overlay.querySelector('[data-action="0"]'));
@@ -3856,6 +3863,42 @@
   jumpBtn.addEventListener('contextmenu',e=>e.preventDefault());
 
   canvas.addEventListener('pointerdown',()=>canvas.focus({preventScroll:true}));
+
+  // ===== THE BIG FROG DROP: main-menu event banner with live countdown =====
+  const FROG_DROP_START=new Date('2026-12-31T22:00:00-05:00');
+  const FROG_DROP_END=new Date('2027-01-01T00:45:00-05:00');
+  function frogDropCountdownText(ms){
+    const total=Math.max(0,Math.floor(ms/1000));
+    const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;
+    return 'Starts in '+d+'d '+h+'h '+m+'m '+s+'s';
+  }
+  function updateFrogDropBanner(){
+    const banner=document.getElementById('frog-drop-banner');
+    if(!banner)return;
+    const now=new Date();
+    if(now>=FROG_DROP_END){banner.remove();return;}
+    const count=banner.querySelector('.fdb-count');
+    if(now>=FROG_DROP_START){
+      banner.classList.add('live');
+      banner.querySelector('.fdb-title').textContent='🔴 THE BIG FROG DROP IS LIVE — open Multiplayer and join the party!';
+      if(count)count.textContent='';
+    }else if(count){
+      count.textContent=frogDropCountdownText(FROG_DROP_START-now);
+    }
+  }
+  function attachFrogDropBanner(){
+    if(new Date()>=FROG_DROP_END)return;
+    const card=overlay.querySelector('.overlay-card');
+    if(!card||document.getElementById('frog-drop-banner'))return;
+    const banner=document.createElement('div');
+    banner.className='frog-drop-banner';
+    banner.id='frog-drop-banner';
+    banner.innerHTML='<div class="fdb-title">🐸 THE BIG FROG DROP — New Year\'s Eve · Dec 31 · 10 PM ET 🎆</div><div class="fdb-count"></div>';
+    const row=card.querySelector('.button-row');
+    if(row)row.before(banner);else card.appendChild(banner);
+    updateFrogDropBanner();
+  }
+  window.setInterval(updateFrogDropBanner,1000);
 
   setupLevel(0);
   showOverlay('menu');
