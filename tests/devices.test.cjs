@@ -64,10 +64,12 @@ async function call(worker, env, method, pathName, { body, headers = {}, ip } = 
 const PIN = '2468';
 const DEV1 = { id: 'dev-laptop01', secret: 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6' };
 const DEV2 = { id: 'dev-phone002', secret: '00112233445566778899aabbccddeeff' };
-function devHeaders(dev, os, label) {
+function devHeaders(dev, os, label, screen, ram) {
   const h = { 'x-frog-device': dev.id + ':' + dev.secret };
   if (os) h['x-frog-device-os'] = os;
   if (label) h['x-frog-device-label'] = label;
+  if (screen !== undefined) h['x-frog-device-screen'] = screen;
+  if (ram !== undefined) h['x-frog-device-ram'] = ram;
   return h;
 }
 function sha256hex(text) {
@@ -78,8 +80,8 @@ async function makeLockedProfile(worker, env, name = 'DeviceFrog') {
   assert.equal(res.status, 200);
   return res;
 }
-async function registerDevice(worker, env, name, dev, os, label) {
-  const res = await call(worker, env, 'GET', '/profile/' + encodeURIComponent(name), { headers: { 'x-frog-pin': PIN, ...devHeaders(dev, os, label) } });
+async function registerDevice(worker, env, name, dev, os, label, screen, ram) {
+  const res = await call(worker, env, 'GET', '/profile/' + encodeURIComponent(name), { headers: { 'x-frog-pin': PIN, ...devHeaders(dev, os, label, screen, ram) } });
   assert.equal(res.status, 200);
   return res;
 }
@@ -382,4 +384,114 @@ test('client: frogDeviceOs and frogDeviceLabel read the browser user agent', () 
   assert.equal(iphone.frogDeviceLabel(), 'Safari on iOS');
   const cros = build('Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36');
   assert.equal(cros.frogDeviceOs(), 'ChromeOS');
+});
+
+// ===== Screen size + RAM on linked devices (2026-12-28): informational
+// fields reported by the client, sanitized by the worker, refreshed on
+// later auths, and visible only on authenticated profile responses.
+
+test('devices: screen size and RAM are saved at registration and returned in the authed devices list', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env, kv } = makeEnv(FrogRoom);
+  await makeLockedProfile(__worker, env);
+  const res = await registerDevice(__worker, env, 'DeviceFrog', DEV1, 'Windows', 'Edge on Windows', '1920x1080', '8');
+  assert.equal(res.body.devices.length, 1);
+  assert.equal(res.body.devices[0].screen, '1920x1080');
+  assert.equal(res.body.devices[0].ram, '8');
+  const stored = JSON.parse(kv.get('profile:devicefrog'));
+  assert.equal(stored.devices[0].screen, '1920x1080');
+  assert.equal(stored.devices[0].ram, '8');
+});
+
+test('devices: garbage or missing screen/RAM headers sanitize to unknown', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env } = makeEnv(FrogRoom);
+  await makeLockedProfile(__worker, env);
+  const garbage = await registerDevice(__worker, env, 'DeviceFrog', DEV1, 'Windows', 'Edge on Windows', 'huge!!', 'lots');
+  assert.equal(garbage.body.devices[0].screen, 'unknown');
+  assert.equal(garbage.body.devices[0].ram, 'unknown');
+  const missing = await registerDevice(__worker, env, 'DeviceFrog', DEV2, 'Android', 'Chrome on Android');
+  const dev2 = missing.body.devices.find((d) => d.id === DEV2.id);
+  assert.equal(dev2.screen, 'unknown');
+  assert.equal(dev2.ram, 'unknown');
+});
+
+test('devices: screen and RAM refresh on a later auth, and an unknown report never erases a known value', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env } = makeEnv(FrogRoom);
+  await makeLockedProfile(__worker, env);
+  await registerDevice(__worker, env, 'DeviceFrog', DEV1, 'Windows', 'Edge on Windows', '1920x1080', '8');
+  // A later device-secret auth with new hardware info updates the record.
+  const moved = await call(__worker, env, 'GET', '/profile/DeviceFrog', { headers: devHeaders(DEV1, 'Windows', 'Edge on Windows', '2560x1440', '16') });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.devices[0].screen, '2560x1440');
+  assert.equal(moved.body.devices[0].ram, '16');
+  // A later auth that reports nothing (older client) keeps the values.
+  const silent = await call(__worker, env, 'GET', '/profile/DeviceFrog', { headers: devHeaders(DEV1, 'Windows', 'Edge on Windows') });
+  assert.equal(silent.status, 200);
+  assert.equal(silent.body.devices[0].screen, '2560x1440');
+  assert.equal(silent.body.devices[0].ram, '16');
+  // A PIN-proven auth refreshes them too.
+  const pinAuth = await call(__worker, env, 'GET', '/profile/DeviceFrog', { headers: { 'x-frog-pin': PIN, ...devHeaders(DEV1, 'Windows', 'Edge on Windows', '1366x768', '4') } });
+  assert.equal(pinAuth.status, 200);
+  assert.equal(pinAuth.body.devices[0].screen, '1366x768');
+  assert.equal(pinAuth.body.devices[0].ram, '4');
+});
+
+test('devices: unauthed profile responses contain no screen or RAM fields', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env } = makeEnv(FrogRoom);
+  await makeLockedProfile(__worker, env);
+  await registerDevice(__worker, env, 'DeviceFrog', DEV1, 'Windows', 'Edge on Windows', '1920x1080', '8');
+  // Locked profile, no credentials: the plain locked shape, nothing more.
+  const locked = await call(__worker, env, 'GET', '/profile/DeviceFrog');
+  assert.equal(locked.status, 403);
+  assert.deepEqual(locked.body, { name: 'DeviceFrog', pinRequired: true, pinSet: true });
+  assert.ok(!JSON.stringify(locked.body).includes('screen'));
+  assert.ok(!JSON.stringify(locked.body).includes('1920x1080'));
+  // A profile with no PIN at all: public shape, no devices list at all.
+  const open = await call(__worker, env, 'POST', '/profile', { body: { name: 'OpenFrog', coins: 5, ts: Date.now() } });
+  assert.equal(open.status, 200);
+  const openGet = await call(__worker, env, 'GET', '/profile/OpenFrog');
+  assert.equal(openGet.status, 200);
+  assert.ok(!('devices' in openGet.body));
+  assert.ok(!JSON.stringify(openGet.body).includes('screen'));
+});
+
+test('security: a screen or RAM change alone never triggers a challenge', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env } = makeEnv(FrogRoom);
+  await makeLockedProfile(__worker, env);
+  await setSecurity(__worker, env);
+  await registerDevice(__worker, env, 'DeviceFrog', DEV1, 'Windows', 'Edge on Windows', '1920x1080', '8');
+  // Same OS, different screen + RAM: still a clean device auth.
+  const res = await call(__worker, env, 'GET', '/profile/DeviceFrog', { headers: devHeaders(DEV1, 'Windows', 'Edge on Windows', '3840x2160', '32') });
+  assert.equal(res.status, 200);
+  assert.equal(res.body.securityCheck, undefined);
+  assert.equal(res.body.devices[0].screen, '3840x2160');
+  assert.equal(res.body.devices[0].ram, '32');
+});
+
+test('client: the game sends the screen/RAM device headers and shows them in the devices list', () => {
+  for (const needle of ['x-frog-device-screen', 'x-frog-device-ram', 'frogDeviceScreen', 'frogDeviceRam', 'GB RAM', 'RAM unknown', 'Screen unknown', 'navigator.deviceMemory']) {
+    assert.ok(html.includes(needle), 'index-game.html must include ' + needle);
+  }
+});
+
+test('client: frogDeviceScreen and frogDeviceRam read the real browser values', () => {
+  const start = html.indexOf('function frogDeviceScreen');
+  const code = html.slice(start, html.indexOf('function frogDeviceHeaders', start));
+  const build = (screen, navigator) => Function('screen', 'navigator', code + ';return { frogDeviceScreen, frogDeviceRam }')(screen, navigator);
+  const full = build({ width: 1920, height: 1080 }, { deviceMemory: 8 });
+  assert.equal(full.frogDeviceScreen(), '1920x1080');
+  assert.equal(full.frogDeviceRam(), '8');
+  const half = build({ width: 1366, height: 768 }, { deviceMemory: 0.5 });
+  assert.equal(half.frogDeviceScreen(), '1366x768');
+  assert.equal(half.frogDeviceRam(), '0.5');
+  const noMem = build({ width: 800, height: 600 }, {});
+  assert.equal(noMem.frogDeviceScreen(), '800x600');
+  assert.equal(noMem.frogDeviceRam(), 'unknown');
+  const broken = build(null, { deviceMemory: 'lots' });
+  assert.equal(broken.frogDeviceScreen(), 'unknown');
+  assert.equal(broken.frogDeviceRam(), 'unknown');
 });
