@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-28 — MULTIPLAYER LOBBY + RACE START: creating or joining a room now lands in a lobby showing the room code, every frog who has joined, and the joined count, updating live as frogs come and go. The room host (the first frog in, or the longest-joined frog if the host leaves) sees a START RACE button; everyone else sees a waiting note, and the worker — not just the hidden button — enforces host-only starts. On start, the worker picks one shared GO time so all frogs count down 3, 2, 1 together and spawn into the level at the same moment. Joining a race that already started skips the lobby and hops straight in. -->
 <!-- CHANGE LOG: 2026-12-28 — ROOM HUD SHOWS THE REAL CAPACITY: the multiplayer room HUD now uses the capacity the worker sends in its welcome message instead of a hardcoded 10, so during the Big Frog Drop (cap 999) the player count reads correctly. Outside the event the worker still sends 10 and nothing changes. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP STOMP: during the event window only, landing on another player's frog in multiplayer eliminates them (Mario rules): the worker relays a stomp message and the victim respawns at the level start with a toast, while the stomper bounces and gets a crown toast. Remote frogs have no collision in this game, so the stomp is detected geometrically on the falling player's client, mirroring the slime-stomp test. -->
 <!-- CHANGE LOG: 2026-12-28 — BIG FROG DROP ATTENDANCE REWARDS: joining a multiplayer room during the event window with a frog name set grants, once, the Big Frog Drop Guest achievement and the New Year Frog skin (party hat and 2027 glasses, drawn in the usual code-drawn skin style). The skin is grant-only: it appears in the shop so owners can equip it, but it can never be bought. Guests without a frog name earn nothing. -->
@@ -176,6 +177,7 @@
   .boss-tools[hidden]{display:none}
   .room-hud{border:1px solid #d5ff7d;border-radius:9px;background:#102b36ef;color:#f4ffd9;padding:6px 10px;font:700 12px system-ui;pointer-events:auto;user-select:text}
   .room-hud[hidden]{display:none}
+  #race-results{white-space:pre-line;text-align:left;max-width:280px}
   .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
   .boss-tool{border:1px solid #ffffff70;border-radius:999px;padding:9px 12px;background:#243b62;color:#fff;font-size:11px;font-weight:900;letter-spacing:.03em;box-shadow:0 4px 14px #0005;cursor:pointer}
   .boss-tool.fire{background:linear-gradient(180deg,#ffd079,#ef6841);color:#54200b}
@@ -293,6 +295,7 @@
         </div>
         <div class="room-hud" id="room-hud" hidden></div>
         <button type="button" class="room-hud" id="owner-button" hidden>👑 OWNER</button>
+        <div class="room-hud" id="race-results" hidden></div>
       </div>
       <div class="overlay" id="overlay" tabindex="-1"></div>
     </div>
@@ -327,10 +330,18 @@
   let multiplayerClock = null;
   let multiplayerConnected = false;
   let multiplayerIsOwner = false;
+  let multiplayerIsHost = false;
+  let multiplayerHostId = '';
+  let multiplayerMyName = '';
+  let raceStartElapsedMs = null;
+  let raceFinishes = [];
+  let raceFinishSent = false;
+  let raceCountdownTimer = 0;
   let roomInfiniteProgress = null;
   const stage = document.getElementById('stage');
   const roomHud = document.getElementById('room-hud');
   const ownerButton = document.getElementById('owner-button');
+  const raceResults = document.getElementById('race-results');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     overlay.hidden = false;
@@ -2775,11 +2786,16 @@
     if(multiplayerRequestController){multiplayerRequestController.abort();multiplayerRequestController=null;}
     const socket=multiplayerSocket;multiplayerSocket=null;multiplayerConnected=false;multiplayerIsOwner=false;
     multiplayerRoomCode='';multiplayerPlayerId='';multiplayerPlayers.clear();multiplayerCapacity=10;
+    multiplayerIsHost=false;multiplayerHostId='';multiplayerMyName='';
+    raceStartElapsedMs=null;raceFinishes=[];raceFinishSent=false;
+    window.clearInterval(raceCountdownTimer);raceCountdownTimer=0;
+    drawRaceResults();
     drawMultiplayerHud();
     if(socket){try{socket.close(1000,'Left the room');}catch(_){}}
   }
   async function connectToMultiplayerRoom(code,name,mode,statusElement,attemptId=multiplayerAttemptId,onConnectionFailure){
     if(attemptId!==multiplayerAttemptId)return;
+    multiplayerMyName=name;
     const controller=multiplayerRequestController||new AbortController();
     multiplayerRequestController=controller;
     const skin=equippedSkin,hat=equippedHat;
@@ -2798,7 +2814,8 @@
       if(statusElement&&statusElement.isConnected)statusElement.textContent='Connected! Room '+code+' is ready. Share the code with friends.';
       multiplayerRequestController=null;
       window.clearTimeout(multiplayerRequestTimer);multiplayerRequestTimer=0;
-      startGame(mode);
+      // The game no longer starts on socket open: the welcome message
+      // decides between the lobby and a late join into a running race.
       if(skin!==equippedSkin||hat!==equippedHat)sendMultiplayerCosmetics();
     });
     socket.addEventListener('message',event=>{
@@ -2812,10 +2829,26 @@
         multiplayerIsOwner=message.owner===true;
         if(Number.isSafeInteger(message.capacity)&&message.capacity>0)multiplayerCapacity=message.capacity;
         multiplayerPlayers=new Map((message.players||[]).filter(p=>p.id!==multiplayerPlayerId).map(p=>[p.id,p]));
+        multiplayerIsHost=message.host===true;
+        multiplayerHostId=typeof message.hostId==='string'?message.hostId:'';
+        raceStartElapsedMs=Number.isFinite(message.raceStartElapsedMs)?message.raceStartElapsedMs:null;
         maybeGrantFrogDropRewards();
+        beginMultiplayerRoom(mode);
       }else if(message.type==='player-joined'||message.type==='player-updated'||message.type==='player-moved'){
         if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
-      }else if(message.type==='player-left'){multiplayerPlayers.delete(message.playerId);}
+        if(message.type!=='player-moved'&&state==='lobby')refreshMultiplayerLobby();
+      }else if(message.type==='player-left'){multiplayerPlayers.delete(message.playerId);if(state==='lobby')refreshMultiplayerLobby();}
+      else if(message.type==='race-start'){
+        if(Number.isFinite(message.startElapsedMs))raceStartElapsedMs=message.startElapsedMs;
+        if(state==='lobby'){refreshMultiplayerLobby();startRaceCountdown();}
+      }
+      else if(message.type==='host-changed'){
+        multiplayerHostId=typeof message.hostId==='string'?message.hostId:'';
+        multiplayerIsHost=multiplayerHostId!==''&&multiplayerHostId===multiplayerPlayerId;
+        for(const p of multiplayerPlayers.values())p.host=p.id===multiplayerHostId;
+        if(message.player&&message.player.id!==multiplayerPlayerId)multiplayerPlayers.set(message.player.id,message.player);
+        if(state==='lobby')refreshMultiplayerLobby();
+      }
       else if(message.type==='stomped'){frogDropGetStomped(message.byName);}
       else if(message.type==='kicked'){kickedByOwner(message.reason);}
     });
@@ -2835,6 +2868,96 @@
     socket.addEventListener('error',handleConnectionFailure);
   }
   function leaveMultiplayerRoom(){cancelMultiplayerAttempt();}
+  // ===== Multiplayer lobby + race start (2026-12-28): rooms open into a
+  // lobby. The host (first frog in, or the promoted longest-joined frog)
+  // starts the race; the worker broadcasts one shared GO time and every
+  // client counts down against the synced room clock, so all frogs spawn
+  // into the level at the same moment. Late joiners skip the lobby.
+  function beginMultiplayerRoom(mode){
+    const roomNowMs=multiplayerClock===null?0:performance.now()+multiplayerClock;
+    if(raceStartElapsedMs!==null&&raceStartElapsedMs<=roomNowMs){
+      // Late join: the race already started, so hop straight in and play.
+      startGame(mode);
+      raceFinishSent=false;
+      drawRaceResults();
+      return;
+    }
+    // Set the level up behind the lobby as a backdrop; GO calls startGame
+    // again so the real start is fresh and simultaneous for everyone.
+    startGame(mode);
+    state='lobby';syncPauseControl();syncBossTools();
+    showMultiplayerLobby();
+    if(raceStartElapsedMs!==null)startRaceCountdown();
+  }
+  function showMultiplayerLobby(){
+    state='lobby';syncPauseControl();syncBossTools();window.clearTimeout(bottomBarTimer);
+    bottomBar.classList.remove('is-hidden');overlay.hidden=false;
+    overlay.innerHTML='<div class="overlay-card"><div class="big-frog" aria-hidden="true">🏁</div><h2>ROOM '+esc(multiplayerRoomCode)+'</h2><p>'+esc(multiplayerModeLabel(gameMode))+' · <span id="mp-lobby-count"></span></p><div id="mp-lobby-countdown" role="status" aria-live="polite" style="font-size:64px;font-weight:900;line-height:1.1;min-height:70px;color:#ffd94d"></div><div id="mp-lobby-players" style="text-align:left"></div><div id="mp-lobby-action" style="margin-top:14px"></div><div class="button-row"><button type="button" class="action ghost" id="mp-lobby-leave">LEAVE ROOM</button></div></div>';
+    overlay.onclick=event=>{
+      if(!event.target||typeof event.target.id!=='string')return;
+      if(event.target.id==='mp-lobby-start')hostStartRace();
+      else if(event.target.id==='mp-lobby-leave'){
+        const myName=multiplayerMyName,myMode=gameMode;
+        leaveMultiplayerRoom();
+        showMultiplayerScreen({name:myName,mode:myMode});
+      }
+    };
+    refreshMultiplayerLobby();
+    activateOverlayDialog(overlay.querySelector('#mp-lobby-start')||overlay.querySelector('#mp-lobby-leave'));
+  }
+  function refreshMultiplayerLobby(){
+    if(state!=='lobby')return;
+    const countEl=overlay.querySelector('#mp-lobby-count');
+    const listEl=overlay.querySelector('#mp-lobby-players');
+    const actionEl=overlay.querySelector('#mp-lobby-action');
+    if(!countEl||!listEl||!actionEl)return;
+    const roster=[{id:multiplayerPlayerId,name:multiplayerMyName||'Frog',host:multiplayerIsHost,self:true},
+      ...[...multiplayerPlayers.values()].map(p=>({id:p.id,name:p.name,host:p.host===true,self:false}))];
+    roster.sort((a,b)=>(Number(b.host)-Number(a.host))||(Number(b.self)-Number(a.self)));
+    countEl.textContent=roster.length+' joined';
+    listEl.innerHTML=roster.map(p=>'<div style="display:flex;align-items:center;gap:8px;background:#071d27;border:1px solid #ffffff33;border-radius:10px;padding:10px;margin:8px 0"><span style="font-weight:800">'+(p.host?'👑 ':'')+esc(p.name)+(p.self?' (you)':'')+'</span>'+(p.host?'<span style="margin-left:auto;font-weight:800;color:#ffd94d">HOST</span>':'')+'</div>').join('');
+    if(raceStartElapsedMs!==null){
+      actionEl.innerHTML='<p role="status">The race is starting… get ready!</p>';
+    }else if(multiplayerIsHost){
+      actionEl.innerHTML='<button type="button" class="action primary" id="mp-lobby-start">🏁 START RACE</button><p>Everyone in the room races the level together, all starting on GO.</p>';
+    }else{
+      actionEl.innerHTML='<p role="status">Waiting for the host to start…</p>';
+    }
+  }
+  function hostStartRace(){
+    if(!multiplayerIsHost||!multiplayerSocket||multiplayerSocket.readyState!==WebSocket.OPEN)return;
+    try{multiplayerSocket.send(JSON.stringify({type:'start-race'}));}catch(_){}
+    const actionEl=overlay.querySelector('#mp-lobby-action');
+    if(actionEl)actionEl.innerHTML='<p role="status">Starting…</p>';
+  }
+  function startRaceCountdown(){
+    window.clearInterval(raceCountdownTimer);
+    raceCountdownTimer=window.setInterval(tickRaceCountdown,100);
+    tickRaceCountdown();
+  }
+  function tickRaceCountdown(){
+    if(raceStartElapsedMs===null||multiplayerClock===null){window.clearInterval(raceCountdownTimer);raceCountdownTimer=0;return;}
+    const remaining=raceStartElapsedMs-(performance.now()+multiplayerClock);
+    if(remaining<=0){
+      window.clearInterval(raceCountdownTimer);raceCountdownTimer=0;
+      raceFinishSent=false;
+      startGame(gameMode);
+      achievementNotice='🏁 GO!';achievementNoticeTime=1.2;
+      const ann=document.getElementById('achievement-announcement');if(ann)ann.textContent='GO! The race has started.';
+      drawRaceResults();
+      return;
+    }
+    const countEl=overlay.querySelector('#mp-lobby-countdown');
+    if(countEl)countEl.textContent=remaining>2000?'3':(remaining>1000?'2':'1');
+  }
+  function raceOrdinal(place){return place===1?'1st':place===2?'2nd':place===3?'3rd':place+'th';}
+  function drawRaceResults(){
+    if(!raceResults)return;
+    if(!multiplayerConnected||raceFinishes.length===0){raceResults.hidden=true;raceResults.textContent='';return;}
+    const medals={1:'🏆',2:'🥈',3:'🥉'};
+    raceResults.textContent=raceFinishes.map(f=>(medals[f.place]||'🏁')+' '+f.name+' finished '+raceOrdinal(f.place)+'!').join('\n');
+    raceResults.hidden=false;
+  }
   // ===== Owner moderation (2026-12-14): when the server verifies this
   // client as the owner (frog name + PIN), a 👑 OWNER button appears in
   // rooms. From it the owner can kick, name-ban, or IP-ban players, and
