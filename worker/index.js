@@ -11,8 +11,11 @@ const MAX_PLAYERS = 10;
 const EVENT_CAP_START_MS = Date.parse("2027-01-01T03:00:00Z");
 const EVENT_CAP_END_MS = Date.parse("2027-01-01T05:45:00Z");
 const EVENT_MAX_PLAYERS = 999;
+function frogDropEventActive(now = Date.now()) {
+  return now >= EVENT_CAP_START_MS && now < EVENT_CAP_END_MS;
+}
 function roomCapacity(now = Date.now()) {
-  return now >= EVENT_CAP_START_MS && now < EVENT_CAP_END_MS ? EVENT_MAX_PLAYERS : MAX_PLAYERS;
+  return frogDropEventActive(now) ? EVENT_MAX_PLAYERS : MAX_PLAYERS;
 }
 const MAX_NAME_LENGTH = 16;
 const TICKET_TTL_MS = 60_000;
@@ -1407,6 +1410,23 @@ export class FrogRoom {
       player.hat = hat;
       ws.serializeAttachment(player);
       this.broadcast({ type: "player-updated", player: this.publicPlayer(player) }, ws);
+    } else if (data.type === "stomp") {
+      // Big Frog Drop stomp (2026-12-28): during the event window only, a
+      // player who lands on another frog's head eliminates them. The worker
+      // only relays the claim to the target socket; the victim's own client
+      // performs the respawn. Rate-limited per sender like the admin tools.
+      if (!frogDropEventActive()) return;
+      const targetId = String(data.targetId || "");
+      if (!targetId || targetId === player.playerId) return;
+      const now = Date.now();
+      if (now - (player.stompAt || 0) < 500) return;
+      player.stompAt = now;
+      ws.serializeAttachment(player);
+      for (const other of this.ctx.getWebSockets()) {
+        const target = other.deserializeAttachment();
+        if (!target?.joined || target.playerId !== targetId) continue;
+        try { other.send(JSON.stringify({ type: "stomped", byId: player.playerId, byName: player.name })); } catch (_) { /* already gone */ }
+      }
     } else if (data.type === "move") {
       const now = Date.now();
       if (now - (player.updatedAt || 0) < 70) return;
