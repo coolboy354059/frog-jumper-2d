@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC VOLUME: the background track's playback volume is turned down a little (0.35 to 0.20) so it sits further under the jump and level sounds. The track itself is unchanged. -->
 <!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC: gameplay now has an instrumental background track made in Canva (assets/background-music.mp3, about 55 seconds, set to loop). It starts when a game starts, keeps looping across levels and portals without restarting, stops back at the menu, and plays at background volume under the sound effects. A music toggle button in the bottom bar mutes and unmutes it. Nothing else plays on top of it. -->
 <!-- CHANGE LOG: 2026-12-29 — JUMP SOUND EFFECT: jumping now plays a short character jump clip (assets/jump-sfx.mp3), volume-boosted before adding because the original was quiet. It restarts cleanly on every jump and stays silent if audio is unavailable. The Canva stack still plays once at level start, as before. -->
 <!-- CHANGE LOG: 2026-12-29 — LEVEL SOUND FIX: the Canva sound now plays once when a level starts instead of on every jump — every jump was too much. It stays quiet on the menu backdrop and on page load, and still stays silent if audio is unavailable. -->
@@ -3080,7 +3081,7 @@
   // ----- background music (Canva-made instrumental loop; plays during gameplay only) -----
   const bgMusic = new Audio('assets/background-music.mp3');
   bgMusic.loop = true;
-  bgMusic.volume = 0.35;
+  bgMusic.volume = 0.2;
   bgMusic.preload = 'auto';
   function startBgMusic(){
     try{ const p = bgMusic.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Music is a bonus; stay silent if audio is unavailable. */ }
