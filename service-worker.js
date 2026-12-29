@@ -1,7 +1,7 @@
    /* Frog Jumper offline support. Update CACHE_VERSION whenever the game shell changes. */ 
 const SCOPE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = 'frog-jumper-shell-' + encodeURIComponent(SCOPE_URL.pathname) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v21';
+const CACHE_NAME = CACHE_PREFIX + 'v22';
 const GAME_URL = new URL('index-game.html', SCOPE_URL).href;
 const GAME_PATH = new URL(GAME_URL).pathname;
 const ROOT_NAVIGATION_PATHS = new Set([SCOPE_URL.pathname, new URL('index.html', SCOPE_URL).pathname]);
@@ -18,7 +18,8 @@ const OPTIONAL_ASSET_FILES = [
   './assets/us-flag-skin.png',
   './assets/jump-sound.mp3',
   './assets/jump-sfx.mp3',
-  './assets/background-music.mp3'
+  './assets/background-music.mp3',
+  './assets/coin-sound.mp3'
 ];
 const OPTIONAL_ASSET_URLS = new Set(OPTIONAL_ASSET_FILES.map(file => new URL(file, self.registration.scope).toString()));
 
