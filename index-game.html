@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — DEATH SOUND: getting hurt now plays a funny descending slide made in Canva (assets/death-sound.mp3), trimmed of its trailing silence. It plays once per hurt — falls, hazards, and enemy hits — and stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — STOMP SOUND: squishing a slime now plays a soft cartoon air puff made in Canva (assets/stomp-sound.mp3) — a dry little "oof," not a wet splat — trimmed of its trailing silence and level-matched to the other effects. It stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN SOUND VOLUME: the coin pickup chime now plays at half volume (0.5) — full volume was too loud for a sound that plays this often. The file itself is unchanged. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN PICKUP SOUND: collecting a coin now plays a bright chime made in Canva (assets/coin-sound.mp3), trimmed of its trailing silence and level-matched to the jump sound. It restarts cleanly on rapid pickups and stays silent if audio is unavailable. -->
@@ -3094,6 +3095,12 @@
   function playStompSound(){
     try{ stompSound.currentTime = 0; const p = stompSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
   }
+  // ----- death sound (Canva-made descending slide, trimmed; plays every time the player is hurt) -----
+  const deathSound = new Audio('assets/death-sound.mp3');
+  deathSound.preload = 'auto';
+  function playDeathSound(){
+    try{ deathSound.currentTime = 0; const p = deathSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
+  }
   // ----- background music (Canva-made instrumental loop; plays during gameplay only) -----
   const bgMusic = new Audio('assets/background-music.mp3');
   bgMusic.loop = true;
@@ -3108,6 +3115,7 @@
   function requestJump(pointer=null){if(state!=='playing'||!player)return;player.jumpBuffer=JUMP_BUFFER_TIME;player.jumpRequestPointer=pointer;}
   function hurt(){
     if(player.invulnerable>0)return;
+    playDeathSound();
     if(Number.isFinite(lives)){
       lives--;
       if(reduceMotion){achievementNotice='−1 LIFE';achievementNoticeTime=1.4;}
