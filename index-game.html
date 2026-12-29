@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — JUMP SOUND: the frog's jump now plays a sound effect made in Canva — eleven platformer jump sounds stacked into one short clip, trimmed of its trailing silence — loaded from assets/jump-sound.mp3. It plays only on a real player jump, restarts cleanly when jumps come fast, and stays silent if audio is unavailable. No other sounds or gameplay change. -->
 <!-- CHANGE LOG: 2026-12-28 — MULTIPLAYER RACE RESULTS: the first level each frog finishes after the host's GO is that frog's race finish. The worker keeps the finish order (one finish per frog, only after GO) and broadcasts it, and a results panel in the corner shows it live — 🏆 finished 1st, 🥈 2nd, 🥉 3rd, and so on. Infinite Explore has no finish line, so a GO there just starts free play and no results ever appear. -->
 <!-- CHANGE LOG: 2026-12-28 — MULTIPLAYER LOBBY + RACE START: creating or joining a room now lands in a lobby showing the room code, every frog who has joined, and the joined count, updating live as frogs come and go. The room host (the first frog in, or the longest-joined frog if the host leaves) sees a START RACE button; everyone else sees a waiting note, and the worker — not just the hidden button — enforces host-only starts. On start, the worker picks one shared GO time so all frogs count down 3, 2, 1 together and spawn into the level at the same moment. Joining a race that already started skips the lobby and hops straight in. -->
 <!-- CHANGE LOG: 2026-12-28 — ROOM HUD SHOWS THE REAL CAPACITY: the multiplayer room HUD now uses the capacity the worker sends in its welcome message instead of a hardcoded 10, so during the Big Frog Drop (cap 999) the player count reads correctly. Outside the event the worker still sends 10 and nothing changes. -->
@@ -3057,6 +3058,12 @@
     const label='ROOM '+multiplayerRoomCode+'  '+count+'/'+multiplayerCapacity;
     if(roomHud.textContent!==label)roomHud.textContent=label;
   }
+  // ----- jump sound (Canva-made clip; restarts on every jump, silent on failure) -----
+  const jumpSound = new Audio('assets/jump-sound.mp3');
+  jumpSound.preload = 'auto';
+  function playJumpSound(){
+    try{ jumpSound.currentTime = 0; const p = jumpSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
+  }
   function requestJump(pointer=null){if(state!=='playing'||!player)return;player.jumpBuffer=JUMP_BUFFER_TIME;player.jumpRequestPointer=pointer;}
   function hurt(){
     if(player.invulnerable>0)return;
@@ -3273,6 +3280,7 @@
     if(player.onGround) player.coyote=COYOTE_TIME; else player.coyote=Math.max(0,player.coyote-dt);
     if(player.jumpBuffer>0 && (player.onGround || player.coyote>0)){
       player.vy=JUMP_VEL;player.onGround=false;player.standingOn=null;player.coyote=0;player.jumpBuffer=0;player.y-=1;
+      playJumpSound();
       awardAchievement('first_jump');
       particles.push(...makeBurst(player.x+player.w/2,player.y+player.h, '#c9ff67',4));
     }
