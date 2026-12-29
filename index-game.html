@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — COIN SOUND VOLUME: the coin pickup chime now plays at half volume (0.5) — full volume was too loud for a sound that plays this often. The file itself is unchanged. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN PICKUP SOUND: collecting a coin now plays a bright chime made in Canva (assets/coin-sound.mp3), trimmed of its trailing silence and level-matched to the jump sound. It restarts cleanly on rapid pickups and stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC VOLUME: the background track's playback volume is turned down a little (0.35 to 0.20) so it sits further under the jump and level sounds. The track itself is unchanged. -->
 <!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC: gameplay now has an instrumental background track made in Canva (assets/background-music.mp3, about 55 seconds, set to loop). It starts when a game starts, keeps looping across levels and portals without restarting, stops back at the menu, and plays at background volume under the sound effects. A music toggle button in the bottom bar mutes and unmutes it. Nothing else plays on top of it. -->
@@ -3081,6 +3082,7 @@
   }
   // ----- coin pickup sound (Canva-made chime, trimmed and level-matched; restarts on every pickup) -----
   const coinSound = new Audio('assets/coin-sound.mp3');
+  coinSound.volume = 0.5;
   coinSound.preload = 'auto';
   function playCoinSound(){
     try{ coinSound.currentTime = 0; const p = coinSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
