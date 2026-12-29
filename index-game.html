@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC: gameplay now has an instrumental background track made in Canva (assets/background-music.mp3, about 55 seconds, set to loop). It starts when a game starts, keeps looping across levels and portals without restarting, stops back at the menu, and plays at background volume under the sound effects. A music toggle button in the bottom bar mutes and unmutes it. Nothing else plays on top of it. -->
 <!-- CHANGE LOG: 2026-12-29 — JUMP SOUND EFFECT: jumping now plays a short character jump clip (assets/jump-sfx.mp3), volume-boosted before adding because the original was quiet. It restarts cleanly on every jump and stays silent if audio is unavailable. The Canva stack still plays once at level start, as before. -->
 <!-- CHANGE LOG: 2026-12-29 — LEVEL SOUND FIX: the Canva sound now plays once when a level starts instead of on every jump — every jump was too much. It stays quiet on the menu backdrop and on page load, and still stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — JUMP SOUND: the frog's jump now plays a sound effect made in Canva — eleven platformer jump sounds stacked into one short clip, trimmed of its trailing silence — loaded from assets/jump-sound.mp3. It plays only on a real player jump, restarts cleanly when jumps come fast, and stays silent if audio is unavailable. No other sounds or gameplay change. -->
@@ -167,6 +168,7 @@
   .bottom-bar{flex:0 0 var(--bar-height);margin-top:10px;padding:8px 10px;display:flex;align-items:center;gap:14px;background:#173b45;border-radius:10px;transition:opacity .25s ease,transform .25s ease}
   .bottom-bar.is-hidden{opacity:0;transform:translateY(12px);pointer-events:none}
   .bar-fullscreen,.bar-exit{height:48px;flex:0 0 48px;border:0;border-radius:5px;background:transparent;color:#ed171f;cursor:pointer;display:grid;place-items:center;padding:0}
+  .bar-music{height:48px;flex:0 0 48px;border:0;border-radius:5px;background:transparent;cursor:pointer;display:grid;place-items:center;padding:0;font-size:20px}
   .bar-square{width:38px;height:38px;display:block;border:5px solid #ed171f;border-radius:3px}
   .bar-exit{font-size:40px;line-height:1;font-weight:500}
   .controls{display:none;flex:1;justify-content:space-between;align-items:center;gap:12px;margin:0;user-select:none;-webkit-user-select:none;touch-action:none}
@@ -305,6 +307,7 @@
     </div>
     <div class="bottom-bar" id="bottom-bar">
       <button type="button" class="bar-fullscreen" id="bar-fullscreen" aria-label="Toggle fullscreen"><span class="bar-square" aria-hidden="true"></span></button>
+      <button type="button" class="bar-music" id="bar-music" aria-label="Toggle music">🎵</button>
       <button type="button" class="bar-exit" id="bar-exit" aria-label="Exit game tab">×</button>
       <div class="controls" aria-label="Touch game controls">
         <div class="joystick" id="move-stick" role="group" aria-label="Movement joystick"><span class="stick-knob" id="stick-knob"></span></div>
@@ -1804,6 +1807,7 @@
     if (mode === 'infinite') setupInfiniteExplore(); else setupLevel(0);
     state='playing';hideOverlay();clearInputs();canvas.focus({preventScroll:true});
     showBottomBar();
+    startBgMusic();
   }
   function restartCurrentLevel(){
     if (gameMode === 'infinite') {
@@ -1816,7 +1820,7 @@
     setupLevel(levelIndex);state='playing';hideOverlay();clearInputs();canvas.focus({preventScroll:true});
   }
   function restartRun(){startGame(gameMode);}
-  function returnToMenu(){clearMathQuiz();leaveMultiplayerRoom();clearInputs();gameMode='level';infiniteWorld=null;robot=null;boss=null;fireProjectiles=[];totalCoins=0;lives=MAX_LIVES;setupLevel(0,false);showOverlay('menu');}
+  function returnToMenu(){stopBgMusic();clearMathQuiz();leaveMultiplayerRoom();clearInputs();gameMode='level';infiniteWorld=null;robot=null;boss=null;fireProjectiles=[];totalCoins=0;lives=MAX_LIVES;setupLevel(0,false);showOverlay('menu');}
   function clearInputs(){heldMovementKeys.clear();keyboardInput.left=false;keyboardInput.right=false;joystickInput.left=false;joystickInput.right=false;gamepadInput.left=false;gamepadInput.right=false;input.left=false;input.right=false;input.jumpBuffer=0;if(player)player.jumpBuffer=0;resetJoystick();cancelJump();}
 
   function readStoredNumber(key, fallback = 0, missing = 0) {
@@ -3073,6 +3077,17 @@
   function playJumpSound(){
     try{ jumpSound.currentTime = 0; const p = jumpSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
   }
+  // ----- background music (Canva-made instrumental loop; plays during gameplay only) -----
+  const bgMusic = new Audio('assets/background-music.mp3');
+  bgMusic.loop = true;
+  bgMusic.volume = 0.35;
+  bgMusic.preload = 'auto';
+  function startBgMusic(){
+    try{ const p = bgMusic.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Music is a bonus; stay silent if audio is unavailable. */ }
+  }
+  function stopBgMusic(){
+    try{ bgMusic.pause(); bgMusic.currentTime = 0; }catch(_){ /* Nothing to stop. */ }
+  }
   function requestJump(pointer=null){if(state!=='playing'||!player)return;player.jumpBuffer=JUMP_BUFFER_TIME;player.jumpRequestPointer=pointer;}
   function hurt(){
     if(player.invulnerable>0)return;
@@ -4016,6 +4031,10 @@
   document.addEventListener('keydown',noteActivity,{passive:true});
   document.addEventListener('pointermove',noteActivity,{passive:true});
   document.addEventListener('pointerdown',noteActivity,{passive:true});
+  document.getElementById('bar-music').addEventListener('click',event=>{
+    bgMusic.muted = !bgMusic.muted;
+    event.currentTarget.textContent = bgMusic.muted ? '🔇' : '🎵';
+  });
   document.getElementById('bar-fullscreen').addEventListener('click',async event=>{
     const button=event.currentTarget;
     try{
