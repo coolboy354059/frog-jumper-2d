@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — SHOP BUY SOUND: completing a shop purchase now plays a cash register cha-ching made in Canva (assets/buy-sound.mp3), trimmed of its trailing silence and level-matched to the other effects. It plays only when a purchase actually goes through — never on a failed buy, an equip, or an unequip. -->
 <!-- CHANGE LOG: 2026-12-29 — DEATH SOUND: getting hurt now plays a funny descending slide made in Canva (assets/death-sound.mp3), trimmed of its trailing silence. It plays once per hurt — falls, hazards, and enemy hits — and stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — STOMP SOUND: squishing a slime now plays a soft cartoon air puff made in Canva (assets/stomp-sound.mp3) — a dry little "oof," not a wet splat — trimmed of its trailing silence and level-matched to the other effects. It stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN SOUND VOLUME: the coin pickup chime now plays at half volume (0.5) — full volume was too loud for a sound that plays this often. The file itself is unchanged. -->
@@ -2471,12 +2472,12 @@
     if(owned)return saveShopData(next);
     if(balance<item.price)return true;
     next[ownedKey]=[...previous[ownedKey],item.id];
-    if(item.price===0)return saveShopData(next);
+    if(item.price===0){const freeSaved=saveShopData(next);if(freeSaved)playBuySound();return freeSaved;}
     const remaining=balance-item.price;
     if(!saveShopData({...previous,pendingPurchase:{balance:remaining,next}}))return false;
     const debited=writeStoredNumber('frogJumperWalletCoins',remaining);
     saveShopData(debited?next:previous);
-    if(debited)addCoinsSpent(item.price);
+    if(debited){addCoinsSpent(item.price);playBuySound();}
     return debited;
   }
 
@@ -3100,6 +3101,12 @@
   deathSound.preload = 'auto';
   function playDeathSound(){
     try{ deathSound.currentTime = 0; const p = deathSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
+  }
+  // ----- shop buy sound (Canva-made cash register cha-ching, trimmed and level-matched; plays on a completed purchase only) -----
+  const buySound = new Audio('assets/buy-sound.mp3');
+  buySound.preload = 'auto';
+  function playBuySound(){
+    try{ buySound.currentTime = 0; const p = buySound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
   }
   // ----- background music (Canva-made instrumental loop; plays during gameplay only) -----
   const bgMusic = new Audio('assets/background-music.mp3');
