@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — STOMP SOUND: squishing a slime now plays a soft cartoon air puff made in Canva (assets/stomp-sound.mp3) — a dry little "oof," not a wet splat — trimmed of its trailing silence and level-matched to the other effects. It stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN SOUND VOLUME: the coin pickup chime now plays at half volume (0.5) — full volume was too loud for a sound that plays this often. The file itself is unchanged. -->
 <!-- CHANGE LOG: 2026-12-29 — COIN PICKUP SOUND: collecting a coin now plays a bright chime made in Canva (assets/coin-sound.mp3), trimmed of its trailing silence and level-matched to the jump sound. It restarts cleanly on rapid pickups and stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — BACKGROUND MUSIC VOLUME: the background track's playback volume is turned down a little (0.35 to 0.20) so it sits further under the jump and level sounds. The track itself is unchanged. -->
@@ -3087,6 +3088,12 @@
   function playCoinSound(){
     try{ coinSound.currentTime = 0; const p = coinSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
   }
+  // ----- stomp sound (Canva-made soft air puff, trimmed and level-matched; plays when a slime is squished) -----
+  const stompSound = new Audio('assets/stomp-sound.mp3');
+  stompSound.preload = 'auto';
+  function playStompSound(){
+    try{ stompSound.currentTime = 0; const p = stompSound.play(); if(p && p.catch) p.catch(()=>{}); }catch(_){ /* Sound is a bonus; stay silent if audio is unavailable. */ }
+  }
   // ----- background music (Canva-made instrumental loop; plays during gameplay only) -----
   const bgMusic = new Audio('assets/background-music.mp3');
   bgMusic.loop = true;
@@ -3352,7 +3359,7 @@
       if(e.x>e.maxX){e.x=e.maxX;e.vx=-Math.abs(e.vx)}
       const hit=player.x+player.w-6>e.x&&player.x+6<e.x+e.w&&player.y+player.h>e.y+4&&player.y+5<e.y+e.h;
       if(hit&&player.invulnerable<=0){
-        if(player.vy>80&&previousBottom<=e.y+13){e.alive=false;player.vy=-425;player.onGround=false;particles.push(...makeBurst(e.x+e.w/2,e.y,'#bcff77',13));}
+        if(player.vy>80&&previousBottom<=e.y+13){e.alive=false;player.vy=-425;player.onGround=false;particles.push(...makeBurst(e.x+e.w/2,e.y,'#bcff77',13));playStompSound();}
         else {hurt();if(state!=='playing')return;}
       }
     }
