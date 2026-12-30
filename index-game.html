@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-29 — BIG FROG DROP ROOMS ARE FULLY UNLIMITED: during the event window the worker no longer caps room size at all (the old in-window cap of 999 is gone), and its welcome message reports capacity 0 to mean "no limit" (an infinite value cannot travel in JSON). The room HUD renders that as an infinity sign (like 3/∞) instead of a giant number. Outside the event window the worker still sends 10 and the HUD reads exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — SHOP BUY SOUND: completing a shop purchase now plays a cash register cha-ching made in Canva (assets/buy-sound.mp3), trimmed of its trailing silence and level-matched to the other effects. It plays only when a purchase actually goes through — never on a failed buy, an equip, or an unequip. -->
 <!-- CHANGE LOG: 2026-12-29 — DEATH SOUND: getting hurt now plays a funny descending slide made in Canva (assets/death-sound.mp3), trimmed of its trailing silence. It plays once per hurt — falls, hazards, and enemy hits — and stays silent if audio is unavailable. -->
 <!-- CHANGE LOG: 2026-12-29 — STOMP SOUND: squishing a slime now plays a soft cartoon air puff made in Canva (assets/stomp-sound.mp3) — a dry little "oof," not a wet splat — trimmed of its trailing silence and level-matched to the other effects. It stays silent if audio is unavailable. -->
@@ -2842,7 +2843,7 @@
         }
         multiplayerPlayerId=message.playerId;
         multiplayerIsOwner=message.owner===true;
-        if(Number.isSafeInteger(message.capacity)&&message.capacity>0)multiplayerCapacity=message.capacity;
+        if(Number.isSafeInteger(message.capacity)&&message.capacity>=0)multiplayerCapacity=message.capacity;
         multiplayerPlayers=new Map((message.players||[]).filter(p=>p.id!==multiplayerPlayerId).map(p=>[p.id,p]));
         multiplayerIsHost=message.host===true;
         multiplayerHostId=typeof message.hostId==='string'?message.hostId:'';
@@ -3068,7 +3069,7 @@
     ownerButton.hidden=!(multiplayerConnected&&multiplayerIsOwner);
     if(!multiplayerConnected)return;
     const count=multiplayerPlayers.size+(multiplayerConnected?1:0);
-    const label='ROOM '+multiplayerRoomCode+'  '+count+'/'+multiplayerCapacity;
+    const label='ROOM '+multiplayerRoomCode+'  '+count+'/'+(multiplayerCapacity>0?multiplayerCapacity:'∞');
     if(roomHud.textContent!==label)roomHud.textContent=label;
   }
   // ----- level-start sound (Canva-made clip; plays once per level, silent on failure) -----
