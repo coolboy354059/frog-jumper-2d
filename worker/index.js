@@ -4,18 +4,24 @@
  */
 const ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_PLAYERS = 10;
-// Big Frog Drop live event (2026-12-28): during the event window the room
-// cap rises to 999 (effectively unlimited). Worker time is UTC, so the
-// window Dec 31 22:00 ET -> Jan 1 00:45 ET is 2027-01-01T03:00:00Z ->
+// Big Frog Drop live event (2026-12-28): during the event window there is
+// NO room cap at all — joins are never rejected for fullness (changed
+// 2026-12-29 from a 999 cap to fully unlimited). Worker time is UTC, so
+// the window Dec 31 22:00 ET -> Jan 1 00:45 ET is 2027-01-01T03:00:00Z ->
 // 2027-01-01T05:45:00Z. Outside the window the normal cap applies exactly.
 const EVENT_CAP_START_MS = Date.parse("2027-01-01T03:00:00Z");
 const EVENT_CAP_END_MS = Date.parse("2027-01-01T05:45:00Z");
-const EVENT_MAX_PLAYERS = 999;
 function frogDropEventActive(now = Date.now()) {
   return now >= EVENT_CAP_START_MS && now < EVENT_CAP_END_MS;
 }
 function roomCapacity(now = Date.now()) {
-  return frogDropEventActive(now) ? EVENT_MAX_PLAYERS : MAX_PLAYERS;
+  return frogDropEventActive(now) ? Infinity : MAX_PLAYERS;
+}
+// Infinity cannot travel in JSON (it serializes to null), so responses
+// report capacity 0 to mean "no limit"; the client renders that as ∞.
+function reportedCapacity(now = Date.now()) {
+  const capacity = roomCapacity(now);
+  return Number.isFinite(capacity) ? capacity : 0;
 }
 const MAX_NAME_LENGTH = 16;
 const TICKET_TTL_MS = 60_000;
@@ -1065,7 +1071,7 @@ export default {
         });
         if (response.status === 409) continue;
         if (!response.ok) return json({ error: "Could not create a room. Please try again." }, 503, headers);
-        return json({ code, mode, capacity: roomCapacity() }, 201, headers);
+        return json({ code, mode, capacity: reportedCapacity() }, 201, headers);
       }
       return json({ error: "Could not find an unused room code. Please try again." }, 503, headers);
     }
@@ -1310,7 +1316,7 @@ export class FrogRoom {
         return json({ error: "This room is full (" + capacity + "/" + capacity + " players)." }, 409);
       }
       await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
-      return json({ token, name, mode: this.roomMode, capacity });
+      return json({ token, name, mode: this.roomMode, capacity: reportedCapacity() });
     }
 
     if (url.pathname === "/connect" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
@@ -1363,7 +1369,7 @@ export class FrogRoom {
       this.ctx.acceptWebSocket(server);
       const players = this.getPlayers();
       server.send(JSON.stringify({
-        type: "welcome", playerId: player.playerId, players, capacity: roomCapacity(), owner: player.owner === true,
+        type: "welcome", playerId: player.playerId, players, capacity: reportedCapacity(), owner: player.owner === true,
         roomElapsedMs: Math.max(0, Date.now() - this.roomStartedAt),
         host: player.host === true, hostId: this.hostId,
         raceStartElapsedMs: this.raceStart ? this.raceStart - this.roomStartedAt : null,
