@@ -23,7 +23,7 @@ function loadWorker() {
   const deps = workerSrc.slice(0, workerSrc.indexOf('export default'));
   const def = workerSrc.slice(workerSrc.indexOf('export default'), workerSrc.indexOf('export class FrogRoom')).replace('export default', 'const __worker =');
   const roomClass = workerSrc.slice(workerSrc.indexOf('export class FrogRoom')).replace('export class FrogRoom', 'class FrogRoom');
-  return Function(deps + def + roomClass + ';return {__worker, FrogRoom, roomCapacity, reportedCapacity, frogDropEventActive}')();
+  return Function(deps + def + roomClass + ';return {__worker, FrogRoom, roomCapacity, reportedCapacity, frogDropEventActive, frogDropWaitingOpen, frogDropWaitingOnly}')();
 }
 
 function makeEnv(FrogRoom) {
@@ -50,7 +50,7 @@ function makeEnv(FrogRoom) {
   };
   const gateRoom = new FrogRoom(ctx, env);
   env.ROOMS = { idFromName: n => n, get() { return { fetch: (u, init) => gateRoom.fetch(new Request(u, init)) }; } };
-  return { env, kv };
+  return { env, kv, room: gateRoom, ctx };
 }
 
 const ORIGIN = { Origin: 'https://coolboy354059.github.io', 'content-type': 'application/json' };
@@ -64,9 +64,12 @@ async function call(worker, env, method, pathName, { body, headers = {}, ip } = 
 }
 
 // The event window is 2027-01-01T03:00:00Z -> 2027-01-01T05:45:00Z.
+// The waiting room opens earlier, at 2026-12-31T21:00:00Z (4 PM ET).
 const BEFORE_WINDOW = Date.parse('2026-12-29T00:00:00Z');
 const IN_WINDOW = Date.parse('2027-01-01T04:00:00Z');
 const AFTER_WINDOW = Date.parse('2027-01-01T06:00:00Z');
+const JUST_BEFORE_WAITING = Date.parse('2026-12-31T20:59:00Z');
+const IN_WAITING = Date.parse('2027-01-01T02:00:00Z');
 
 function freezeNow(ms) {
   const real = Date.now;
@@ -141,6 +144,76 @@ test('inside the window joins past 999 are accepted and report no limit', async 
     assert.equal(last.body.capacity, 0, 'join response reports 0 = no limit during the event');
   } finally {
     unfreeze();
+  }
+});
+
+test('waiting room: cap lifts at 4 PM ET but the event itself stays off until 10 PM', () => {
+  const { roomCapacity, reportedCapacity, frogDropEventActive, frogDropWaitingOpen, frogDropWaitingOnly } = loadWorker();
+  // One minute before the waiting open, everything is still normal.
+  assert.equal(frogDropWaitingOpen(JUST_BEFORE_WAITING), false);
+  assert.equal(roomCapacity(JUST_BEFORE_WAITING), 10);
+  // From 4 PM ET the waiting is open: no room cap through the event end.
+  assert.equal(frogDropWaitingOpen(Date.parse('2026-12-31T21:00:00Z')), true);
+  assert.equal(frogDropWaitingOpen(IN_WAITING), true);
+  assert.equal(frogDropWaitingOpen(IN_WINDOW), true);
+  assert.equal(frogDropWaitingOpen(AFTER_WINDOW), false);
+  assert.equal(roomCapacity(IN_WAITING), Infinity);
+  assert.equal(reportedCapacity(IN_WAITING), 0);
+  // Waiting-only is exactly the span before the party starts.
+  assert.equal(frogDropWaitingOnly(IN_WAITING), true);
+  assert.equal(frogDropWaitingOnly(IN_WINDOW), false);
+  assert.equal(frogDropWaitingOnly(BEFORE_WINDOW), false);
+  // The event itself (stomp, skin, race rewards) is still off while waiting.
+  assert.equal(frogDropEventActive(IN_WAITING), false);
+  assert.equal(frogDropEventActive(IN_WINDOW), true);
+});
+
+test('during the waiting period joins past 10 are accepted and report no limit', async () => {
+  const { __worker, FrogRoom } = loadWorker();
+  const { env } = makeEnv(FrogRoom);
+  const unfreeze = freezeNow(IN_WAITING);
+  try {
+    const room = await createRoom(__worker, env, '10.0.0.1');
+    assert.equal(room.capacity, 0, 'create response reports 0 = no limit while waiting');
+    for (let i = 1; i <= 15; i++) {
+      const res = await join(__worker, env, room.code, i);
+      assert.equal(res.status, 200, 'waiting join ' + i + ' should succeed');
+      assert.equal(res.body.capacity, 0);
+    }
+  } finally {
+    unfreeze();
+  }
+});
+
+test('during the waiting period the host cannot start the race early', async () => {
+  const { FrogRoom } = loadWorker();
+  const { room, ctx } = makeEnv(FrogRoom);
+  const sent = [];
+  const player = { joined: true, host: true, playerId: 'p1', name: 'HostFrog' };
+  const ws = {
+    serializeAttachment(v) { this._att = v; },
+    deserializeAttachment() { return player; },
+    send(s) { sent.push(JSON.parse(s)); },
+  };
+  ctx.getWebSockets = () => [ws];
+  const unfreeze = freezeNow(IN_WAITING);
+  try {
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'start-race' }));
+    assert.equal(room.raceStart, null, 'race must not start during the waiting period');
+    assert.ok(sent.some(m => m.type === 'race-waiting'), 'host is told the room is still waiting');
+    assert.ok(!sent.some(m => m.type === 'race-start'), 'no race-start broadcast while waiting');
+  } finally {
+    unfreeze();
+  }
+  // Once the party starts, the same host start goes through.
+  const unfreeze2 = freezeNow(IN_WINDOW);
+  try {
+    sent.length = 0;
+    await room.webSocketMessage(ws, JSON.stringify({ type: 'start-race' }));
+    assert.ok(Number.isFinite(room.raceStart), 'race starts once the event window opens');
+    assert.ok(sent.some(m => m.type === 'race-start'), 'race-start broadcast at the party');
+  } finally {
+    unfreeze2();
   }
 });
 
