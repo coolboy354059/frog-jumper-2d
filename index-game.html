@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — LOBBY FIX: the multiplayer lobby card never rendered (the waiting screen showed only the blurred game) because showMultiplayerLobby used an esc() helper that only existed as a local inside other screens. Added a top-level esc() for the lobby. The join itself always worked; only the lobby panel was missing. -->
 <!-- CHANGE LOG: 2026-12-31 — WORLD ROOM: during the Big Frog Drop window (4 PM ET Dec 31 to 12:45 AM ET Jan 1) multiplayer becomes ONE worldwide room. The worker accepts the fixed room code PARTY1 on room create while the window is open — the first frog creates it, everyone else gets the same code back — and the client shows a single JOIN THE WORLD ROOM button (Level Adventure) with the private create/join controls hidden. Outside the window nothing changes: random codes and the normal 10-frog rooms work exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP WAITING ROOM: the party waiting room now opens at 4 PM ET, hours before the 10 PM start. From 4 PM until the event ends the worker puts no cap on rooms, so everyone can get in and wait together — but waiting is waiting: during the waiting period the worker refuses the host's race start (and the lobby shows a WAITING note instead of the START RACE button), so nobody can go ahead early. The race, the stomp, and the party skin still begin at 10 PM sharp, and outside the whole span the room cap is the normal 10, exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — BIG FROG DROP ROOMS ARE FULLY UNLIMITED: during the event window the worker no longer caps room size at all (the old in-window cap of 999 is gone), and its welcome message reports capacity 0 to mean "no limit" (an infinite value cannot travel in JSON). The room HUD renders that as an infinity sign (like 3/∞) instead of a giant number. Outside the event window the worker still sends 10 and the HUD reads exactly as before. -->
@@ -2930,6 +2931,10 @@
   // starts the race; the worker broadcasts one shared GO time and every
   // client counts down against the synced room clock, so all frogs spawn
   // into the level at the same moment. Late joiners skip the lobby.
+  // HTML-escape helper for the lobby (the other screens define their own
+  // local copies; the lobby never had one, which threw and left the
+  // lobby card blank — fixed 2026-12-31).
+  function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');}
   function beginMultiplayerRoom(mode){
     const roomNowMs=multiplayerClock===null?0:performance.now()+multiplayerClock;
     if(raceStartElapsedMs!==null&&raceStartElapsedMs<=roomNowMs){
