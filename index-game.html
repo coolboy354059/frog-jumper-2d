@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — PARTY LOBBY BACKGROUND: during the Big Frog Drop window the multiplayer lobby gets a festive AI-painted backdrop (gold party frog, fireworks, confetti — assets/big-frog-drop-bg.webp) behind the lobby card. Outside the window the lobby looks exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — LOBBY FIX: the multiplayer lobby card never rendered (the waiting screen showed only the blurred game) because showMultiplayerLobby used an esc() helper that only existed as a local inside other screens. Added a top-level esc() for the lobby. The join itself always worked; only the lobby panel was missing. -->
 <!-- CHANGE LOG: 2026-12-31 — WORLD ROOM: during the Big Frog Drop window (4 PM ET Dec 31 to 12:45 AM ET Jan 1) multiplayer becomes ONE worldwide room. The worker accepts the fixed room code PARTY1 on room create while the window is open — the first frog creates it, everyone else gets the same code back — and the client shows a single JOIN THE WORLD ROOM button (Level Adventure) with the private create/join controls hidden. Outside the window nothing changes: random codes and the normal 10-frog rooms work exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP WAITING ROOM: the party waiting room now opens at 4 PM ET, hours before the 10 PM start. From 4 PM until the event ends the worker puts no cap on rooms, so everyone can get in and wait together — but waiting is waiting: during the waiting period the worker refuses the host's race start (and the lobby shows a WAITING note instead of the START RACE button), so nobody can go ahead early. The race, the stomp, and the party skin still begin at 10 PM sharp, and outside the whole span the room cap is the normal 10, exactly as before. -->
@@ -144,6 +145,7 @@
   .stage canvas{position:absolute;inset:0;display:block;width:100%;height:100%;background:#88dfff}
   .overlay{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:18px;background:#071d27bb;backdrop-filter:blur(4px);text-align:center}.overlay[hidden]{display:none}
   @media(max-height:520px){.overlay{align-items:center;overflow-y:auto}.overlay-card{margin:auto}}
+  .lobby-party-bg{position:absolute;inset:0;background:url("assets/big-frog-drop-bg.webp") center/cover no-repeat}.lobby-party-bg+.overlay-card{position:relative}
   .overlay-card{max-width:440px;width:min(90%,420px);margin:auto;padding:20px 18px;border-radius:18px;border:1px solid rgba(255,255,255,.16);background:linear-gradient(180deg,rgba(24,62,72,.96),rgba(8,22,29,.96));box-shadow:0 30px 70px rgba(0,0,0,.42)}
   .maintenance-screen{position:fixed;inset:0;z-index:99999;display:grid;place-items:center;padding:24px;background:radial-gradient(ellipse at top,#315b70 0,#102b36 60%,#081923 100%);text-align:center}
   .maintenance-screen[hidden]{display:none}
@@ -2791,6 +2793,7 @@
       worldBtn.textContent='🌍 JOIN THE WORLD ROOM';
       worldBtn.style.cssText='width:100%;margin:0 0 12px;padding:16px;font-size:1.15em';
       createButton.parentElement.before(worldBtn);
+      new Image().src='assets/big-frog-drop-bg.webp';
       status.textContent='🌍 The world room is OPEN — everyone lands in the same room!';
       let worldBusy=false;
       worldBtn.addEventListener('click',async()=>{
@@ -2954,7 +2957,8 @@
   function showMultiplayerLobby(){
     state='lobby';syncPauseControl();syncBossTools();window.clearTimeout(bottomBarTimer);
     bottomBar.classList.remove('is-hidden');overlay.hidden=false;
-    overlay.innerHTML='<div class="overlay-card"><div class="big-frog" aria-hidden="true">🏁</div><h2>ROOM '+esc(multiplayerRoomCode)+'</h2><p>'+esc(multiplayerModeLabel(gameMode))+' · <span id="mp-lobby-count"></span></p><div id="mp-lobby-countdown" role="status" aria-live="polite" style="font-size:64px;font-weight:900;line-height:1.1;min-height:70px;color:#ffd94d"></div><div id="mp-lobby-players" style="text-align:left"></div><div id="mp-lobby-action" style="margin-top:14px"></div><div class="button-row"><button type="button" class="action ghost" id="mp-lobby-leave">LEAVE ROOM</button></div></div>';
+    const partyTime=Date.now()>=FROG_DROP_WAIT_START.getTime()&&Date.now()<FROG_DROP_END.getTime();
+    overlay.innerHTML=(partyTime?'<div class="lobby-party-bg" aria-hidden="true"></div>':'')+'<div class="overlay-card"><div class="big-frog" aria-hidden="true">🏁</div><h2>ROOM '+esc(multiplayerRoomCode)+'</h2><p>'+esc(multiplayerModeLabel(gameMode))+' · <span id="mp-lobby-count"></span></p><div id="mp-lobby-countdown" role="status" aria-live="polite" style="font-size:64px;font-weight:900;line-height:1.1;min-height:70px;color:#ffd94d"></div><div id="mp-lobby-players" style="text-align:left"></div><div id="mp-lobby-action" style="margin-top:14px"></div><div class="button-row"><button type="button" class="action ghost" id="mp-lobby-leave">LEAVE ROOM</button></div></div>';
     overlay.onclick=event=>{
       if(!event.target||typeof event.target.id!=='string')return;
       if(event.target.id==='mp-lobby-start')hostStartRace();
