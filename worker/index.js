@@ -22,6 +22,8 @@ function frogDropEventActive(now = Date.now()) {
 // the start-race handler refuses and tells the host to wait. The stomp,
 // the skin and the race itself still begin at the event start above.
 const EVENT_WAIT_START_MS = Date.parse("2026-12-31T21:00:00Z");
+// The Big Frog Drop world room: one fixed room code for everyone.
+const WORLD_ROOM_CODE = "PARTY1";
 function frogDropWaitingOpen(now = Date.now()) {
   return now >= EVENT_WAIT_START_MS && now < EVENT_CAP_END_MS;
 }
@@ -1075,6 +1077,22 @@ export default {
       if (!body) return json({ error: "Send a JSON object with a game mode." }, 400, headers);
       const mode = ALLOWED_MODES.has(body.mode) ? body.mode : null;
       if (!mode) return json({ error: "Choose a valid game mode." }, 400, headers);
+      // WORLD ROOM: while the Big Frog Drop window is open, a create that
+      // asks for the fixed world code opens the one worldwide room — the
+      // first frog creates it, and everyone after that gets the same code
+      // back (200) so the whole world lands in the same room.
+      if (body.code === WORLD_ROOM_CODE && frogDropWaitingOpen()) {
+        const worldRoom = env.ROOMS.get(env.ROOMS.idFromName(WORLD_ROOM_CODE));
+        const worldResponse = await worldRoom.fetch("https://room.internal/create", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mode }),
+        });
+        if (worldResponse.ok || worldResponse.status === 409) {
+          return json({ code: WORLD_ROOM_CODE, mode, capacity: reportedCapacity() }, worldResponse.status === 409 ? 200 : 201, headers);
+        }
+        return json({ error: "Could not open the world room. Please try again." }, 503, headers);
+      }
       for (let attempt = 0; attempt < 4; attempt++) {
         const code = makeCode();
         const room = env.ROOMS.get(env.ROOMS.idFromName(code));
