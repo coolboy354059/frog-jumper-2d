@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — WORLD ROOM: during the Big Frog Drop window (4 PM ET Dec 31 to 12:45 AM ET Jan 1) multiplayer becomes ONE worldwide room. The worker accepts the fixed room code PARTY1 on room create while the window is open — the first frog creates it, everyone else gets the same code back — and the client shows a single JOIN THE WORLD ROOM button (Level Adventure) with the private create/join controls hidden. Outside the window nothing changes: random codes and the normal 10-frog rooms work exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP WAITING ROOM: the party waiting room now opens at 4 PM ET, hours before the 10 PM start. From 4 PM until the event ends the worker puts no cap on rooms, so everyone can get in and wait together — but waiting is waiting: during the waiting period the worker refuses the host's race start (and the lobby shows a WAITING note instead of the START RACE button), so nobody can go ahead early. The race, the stomp, and the party skin still begin at 10 PM sharp, and outside the whole span the room cap is the normal 10, exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — BIG FROG DROP ROOMS ARE FULLY UNLIMITED: during the event window the worker no longer caps room size at all (the old in-window cap of 999 is gone), and its welcome message reports capacity 0 to mean "no limit" (an infinite value cannot travel in JSON). The room HUD renders that as an infinity sign (like 3/∞) instead of a giant number. Outside the event window the worker still sends 10 and the HUD reads exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — SHOP BUY SOUND: completing a shop purchase now plays a cash register cha-ching made in Canva (assets/buy-sound.mp3), trimmed of its trailing silence and level-matched to the other effects. It plays only when a purchase actually goes through — never on a failed buy, an equip, or an unequip. -->
@@ -2772,6 +2773,37 @@
       multiplayerRequestTimer=window.setTimeout(()=>fail('The connection timed out. Try again.'),12000);
       return multiplayerAttemptId;
     };
+    // THE BIG FROG DROP WORLD ROOM: during the party window there is ONE
+    // worldwide room for everyone — no codes, no splitting into little
+    // rooms. The world button creates-or-joins the fixed room PARTY1 in
+    // Level Adventure mode, and the private create/join controls hide
+    // until the window ends; then multiplayer goes back to normal.
+    const worldOpen=Date.now()>=FROG_DROP_WAIT_START.getTime()&&Date.now()<FROG_DROP_END.getTime();
+    if(worldOpen){
+      modeInput.value='level';
+      const introP=overlay.querySelector('.overlay-card p');
+      if(introP)introP.textContent='🌍 One WORLD ROOM for everyone tonight — no codes! Set your frog name and jump in.';
+      for(const el of [modeInput,codeInput,createButton,joinButton,modeHint])el.style.display='none';
+      for(const lab of overlay.querySelectorAll('label[for="mp-mode"],label[for="mp-code"]'))lab.style.display='none';
+      const worldBtn=document.createElement('button');
+      worldBtn.type='button';worldBtn.className='action primary';worldBtn.id='mp-world';
+      worldBtn.textContent='🌍 JOIN THE WORLD ROOM';
+      worldBtn.style.cssText='width:100%;margin:0 0 12px;padding:16px;font-size:1.15em';
+      createButton.parentElement.before(worldBtn);
+      status.textContent='🌍 The world room is OPEN — everyone lands in the same room!';
+      let worldBusy=false;
+      worldBtn.addEventListener('click',async()=>{
+        if(worldBusy)return;worldBusy=true;worldBtn.disabled=true;
+        const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode='level';
+        const attemptId=beginAttempt();const controller=multiplayerRequestController;
+        status.textContent='Opening the world room...';
+        try{
+          const response=await fetch(MULTIPLAYER_API+'/api/rooms',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name,mode,code:'PARTY1'}),signal:controller.signal});
+          const result=await response.json();if(attemptId!==multiplayerAttemptId)return;if(!response.ok)throw new Error(result.error||'Could not open the world room.');
+          await connectToMultiplayerRoom(result.code,name,mode,status,attemptId,fail);
+        }catch(error){worldBusy=false;worldBtn.disabled=false;if(attemptId===multiplayerAttemptId)fail(error.message||'Could not open the world room.');}
+      });
+    }
     createButton.addEventListener('click',async()=>{
       const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode=modeInput.value;
       const attemptId=beginAttempt();const controller=multiplayerRequestController;
