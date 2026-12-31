@@ -1,7 +1,7 @@
    /* Frog Jumper offline support. Update CACHE_VERSION whenever the game shell changes. */ 
 const SCOPE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = 'frog-jumper-shell-' + encodeURIComponent(SCOPE_URL.pathname) + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v26';
+const CACHE_NAME = CACHE_PREFIX + 'v27';
 const GAME_URL = new URL('index-game.html', SCOPE_URL).href;
 const GAME_PATH = new URL(GAME_URL).pathname;
 const ROOT_NAVIGATION_PATHS = new Set([SCOPE_URL.pathname, new URL('index.html', SCOPE_URL).pathname]);

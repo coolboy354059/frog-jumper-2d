@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP WAITING ROOM: the party waiting room now opens at 4 PM ET, hours before the 10 PM start. From 4 PM until the event ends the worker puts no cap on rooms, so everyone can get in and wait together — but waiting is waiting: during the waiting period the worker refuses the host's race start (and the lobby shows a WAITING note instead of the START RACE button), so nobody can go ahead early. The race, the stomp, and the party skin still begin at 10 PM sharp, and outside the whole span the room cap is the normal 10, exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — BIG FROG DROP ROOMS ARE FULLY UNLIMITED: during the event window the worker no longer caps room size at all (the old in-window cap of 999 is gone), and its welcome message reports capacity 0 to mean "no limit" (an infinite value cannot travel in JSON). The room HUD renders that as an infinity sign (like 3/∞) instead of a giant number. Outside the event window the worker still sends 10 and the HUD reads exactly as before. -->
 <!-- CHANGE LOG: 2026-12-29 — SHOP BUY SOUND: completing a shop purchase now plays a cash register cha-ching made in Canva (assets/buy-sound.mp3), trimmed of its trailing silence and level-matched to the other effects. It plays only when a purchase actually goes through — never on a failed buy, an equip, or an unequip. -->
 <!-- CHANGE LOG: 2026-12-29 — DEATH SOUND: getting hurt now plays a funny descending slide made in Canva (assets/death-sound.mp3), trimmed of its trailing silence. It plays once per hurt — falls, hazards, and enemy hits — and stays silent if audio is unavailable. -->
@@ -2873,6 +2874,7 @@
         drawRaceResults();
       }
       else if(message.type==='stomped'){frogDropGetStomped(message.byName);}
+      else if(message.type==='race-waiting'){const a=overlay.querySelector('#mp-lobby-action');if(a)a.innerHTML='<p role="status">⏳ WAITING — the race starts at 10 PM ET. Nobody can go ahead early!</p>';}
       else if(message.type==='kicked'){kickedByOwner(message.reason);}
     });
     const handleConnectionFailure=()=>{
@@ -2942,9 +2944,13 @@
     if(raceStartElapsedMs!==null){
       actionEl.innerHTML='<p role="status">The race is starting… get ready!</p>';
     }else if(multiplayerIsHost){
-      actionEl.innerHTML='<button type="button" class="action primary" id="mp-lobby-start">🏁 START RACE</button><p>Everyone in the room races the level together, all starting on GO.</p>';
+      if(frogDropWaitingOnly()){
+        actionEl.innerHTML='<p role="status">⏳ WAITING — the race starts at 10 PM ET. Nobody can go ahead early!</p>';
+      }else{
+        actionEl.innerHTML='<button type="button" class="action primary" id="mp-lobby-start">🏁 START RACE</button><p>Everyone in the room races the level together, all starting on GO.</p>';
+      }
     }else{
-      actionEl.innerHTML='<p role="status">Waiting for the host to start…</p>';
+      actionEl.innerHTML=frogDropWaitingOnly()?'<p role="status">⏳ Waiting for the party to start at 10 PM ET…</p>':'<p role="status">Waiting for the host to start…</p>';
     }
   }
   function hostStartRace(){
@@ -4112,8 +4118,10 @@
   canvas.addEventListener('pointerdown',()=>canvas.focus({preventScroll:true}));
 
   // ===== THE BIG FROG DROP: main-menu event banner with live countdown =====
+  const FROG_DROP_WAIT_START=new Date('2026-12-31T16:00:00-05:00');
   const FROG_DROP_START=new Date('2026-12-31T22:00:00-05:00');
   const FROG_DROP_END=new Date('2027-01-01T00:45:00-05:00');
+  function frogDropWaitingOnly(){const n=Date.now();return n>=FROG_DROP_WAIT_START.getTime()&&n<FROG_DROP_START.getTime();}
   function frogDropCountdownText(ms){
     const total=Math.max(0,Math.floor(ms/1000));
     const d=Math.floor(total/86400),h=Math.floor(total%86400/3600),m=Math.floor(total%3600/60),s=total%60;
@@ -4129,6 +4137,10 @@
       banner.classList.add('live');
       banner.querySelector('.fdb-title').textContent='🔴 THE BIG FROG DROP IS LIVE — open Multiplayer and join the party!';
       if(count)count.textContent='';
+    }else if(now>=FROG_DROP_WAIT_START){
+      banner.classList.add('live');
+      banner.querySelector('.fdb-title').textContent='🟡 WAITING ROOM OPEN — join Multiplayer and wait with everyone! The party starts at 10 PM ET 🎆';
+      if(count)count.textContent=frogDropCountdownText(FROG_DROP_START-now);
     }else if(count){
       count.textContent=frogDropCountdownText(FROG_DROP_START-now);
     }
