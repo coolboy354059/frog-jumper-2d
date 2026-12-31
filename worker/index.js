@@ -14,8 +14,22 @@ const EVENT_CAP_END_MS = Date.parse("2027-01-01T05:45:00Z");
 function frogDropEventActive(now = Date.now()) {
   return now >= EVENT_CAP_START_MS && now < EVENT_CAP_END_MS;
 }
+// Party waiting room (2026-12-31): the waiting opens earlier, at Dec 31
+// 4:00 PM ET (2026-12-31T21:00:00Z), so everyone can get into a room and
+// wait together before the party. From the waiting open until the event
+// ends, rooms have NO cap. But waiting is waiting: during the waiting
+// period alone (before the event start) the race cannot go ahead early —
+// the start-race handler refuses and tells the host to wait. The stomp,
+// the skin and the race itself still begin at the event start above.
+const EVENT_WAIT_START_MS = Date.parse("2026-12-31T21:00:00Z");
+function frogDropWaitingOpen(now = Date.now()) {
+  return now >= EVENT_WAIT_START_MS && now < EVENT_CAP_END_MS;
+}
+function frogDropWaitingOnly(now = Date.now()) {
+  return now >= EVENT_WAIT_START_MS && now < EVENT_CAP_START_MS;
+}
 function roomCapacity(now = Date.now()) {
-  return frogDropEventActive(now) ? Infinity : MAX_PLAYERS;
+  return frogDropWaitingOpen(now) ? Infinity : MAX_PLAYERS;
 }
 // Infinity cannot travel in JSON (it serializes to null), so responses
 // report capacity 0 to mean "no limit"; the client renders that as ∞.
@@ -1472,6 +1486,13 @@ export class FrogRoom {
       // epoch time and as room-relative milliseconds, which is what the
       // clients' synced room clock measures).
       if (!player.host || this.raceStart) return;
+      // Party waiting room (2026-12-31): while the waiting room is open
+      // but the party has not started, nobody can go ahead early — the
+      // host's start is refused and the host is told when the race opens.
+      if (frogDropWaitingOnly()) {
+        try { ws.send(JSON.stringify({ type: "race-waiting", startsAt: EVENT_CAP_START_MS })); } catch (_) { /* already gone */ }
+        return;
+      }
       this.raceStart = Date.now() + 3500;
       await this.ctx.storage.put("raceStart", this.raceStart);
       this.broadcast({ type: "race-start", startAt: this.raceStart, startElapsedMs: this.raceStart - this.roomStartedAt });
