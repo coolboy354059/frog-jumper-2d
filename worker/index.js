@@ -1129,7 +1129,9 @@ export default {
         const response = await room.fetch("https://room.internal/join", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ ...body, ip }),
+          // worldRoom is set here, after the spread, so a client cannot
+          // forge it: it is true only for the fixed world code (2026-12-31).
+          body: JSON.stringify({ ...body, ip, worldRoom: code === WORLD_ROOM_CODE }),
         });
         const result = await response.json().catch(() => ({}));
         return json(result, response.status, headers);
@@ -1349,15 +1351,22 @@ export class FrogRoom {
         }
       }
       // Rate-limit joins per IP so one client cannot grab every reservation
-      // with fake tickets and block the whole room.
+      // with fake tickets and block the whole room. Exception (2026-12-31
+      // fix): while the Big Frog Drop window is open, the world room is
+      // unlimited — including per network — so the 11th player from one
+      // household or school NAT is no longer turned away. Normal rooms
+      // and out-of-window joins keep the limit exactly as before.
       const now = Date.now();
-      const logKey = "joinip:" + ip;
-      const recent = ((await this.ctx.storage.get(logKey)) || []).filter(t => now - t < JOIN_RATE_WINDOW_MS);
-      if (recent.length >= JOIN_RATE_MAX_PER_IP) {
-        return json({ error: "Too many join tries. Wait a minute and try again." }, 429);
+      const unlimitedWorldJoin = body.worldRoom === true && frogDropWaitingOpen(now);
+      if (!unlimitedWorldJoin) {
+        const logKey = "joinip:" + ip;
+        const recent = ((await this.ctx.storage.get(logKey)) || []).filter(t => now - t < JOIN_RATE_WINDOW_MS);
+        if (recent.length >= JOIN_RATE_MAX_PER_IP) {
+          return json({ error: "Too many join tries. Wait a minute and try again." }, 429);
+        }
+        recent.push(now);
+        await this.ctx.storage.put(logKey, recent);
       }
-      recent.push(now);
-      await this.ctx.storage.put(logKey, recent);
       let pendingForIp = 0;
       for (const [, ticket] of await this.ctx.storage.list({ prefix: "ticket:" })) {
         if (ticket && ticket.ip === ip && ticket.expiresAt > now) pendingForIp++;
