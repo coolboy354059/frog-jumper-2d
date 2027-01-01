@@ -1521,6 +1521,23 @@ export class FrogRoom {
       if (!targetId || targetId === player.playerId) return;
       const now = Date.now();
       if (now - (player.stompAt || 0) < 500) return;
+      // Validation (2026-12-31 fix): a claim is only relayed when it is
+      // plausible — a race is actually running (the shared GO time has
+      // passed), the sender is really playing (a position update arrived
+      // within the last 5 seconds), and this sender has not stomped this
+      // same target inside the design's 2-second per-target cooldown.
+      // The cooldown used to exist only in the honest client's sending
+      // code, so a modified client could stomp anyone, anywhere, on a
+      // 500 ms loop without ever sending a position.
+      if (!this.raceStart || now < this.raceStart) return;
+      if (now - (player.lastMoveAt || 0) > 5000) return;
+      const stompTargets = player.stompTargets && typeof player.stompTargets === "object" ? player.stompTargets : {};
+      if (now - (stompTargets[targetId] || 0) < 2000) return;
+      stompTargets[targetId] = now;
+      for (const id of Object.keys(stompTargets)) {
+        if (id !== targetId && now - stompTargets[id] >= 2000) delete stompTargets[id];
+      }
+      player.stompTargets = stompTargets;
       player.stompAt = now;
       ws.serializeAttachment(player);
       for (const other of this.ctx.getWebSockets()) {
@@ -1574,7 +1591,10 @@ export class FrogRoom {
         face: face < 0 ? -1 : 1,
         levelIndex: Number.isSafeInteger(levelIndex) ? Math.max(0, Math.min(999, levelIndex)) : 0,
       };
-      if (Object.keys(next).every(key => next[key] === player[key])) return;
+      // A valid position report proves the sender is really playing;
+      // the stomp relay checks this stamp for recency (2026-12-31).
+      player.lastMoveAt = now;
+      if (Object.keys(next).every(key => next[key] === player[key])) { ws.serializeAttachment(player); return; }
       Object.assign(player, next);
       player.updatedAt = now;
       ws.serializeAttachment(player);
