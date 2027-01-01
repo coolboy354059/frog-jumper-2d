@@ -1581,7 +1581,11 @@ export class FrogRoom {
       // finishes are client-reported; the worker keeps the order honest
       // by accepting only one finish per frog, only after GO.
       if (!this.raceStart || this.roomMode === "infinite") return;
-      if (Date.now() < this.raceStart - 1500) return;
+      // Finishes count only at or after GO (2026-12-31 fix): the old
+      // 1.5-second early tolerance let a modified client bank a place
+      // before the race had begun. Clock sync is handled by the
+      // room-relative elapsed clock, so no epsilon is needed here.
+      if (Date.now() < this.raceStart) return;
       if (this.finishes.some(f => f.id === player.playerId)) return;
       const place = this.finishes.length + 1;
       this.finishes.push({ id: player.playerId, name: player.name, place });
