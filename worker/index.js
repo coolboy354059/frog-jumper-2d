@@ -24,6 +24,12 @@ function frogDropEventActive(now = Date.now()) {
 const EVENT_WAIT_START_MS = Date.parse("2026-12-31T21:00:00Z");
 // The Big Frog Drop world room: one fixed room code for everyone.
 const WORLD_ROOM_CODE = "PARTY1";
+// The world room always plays Level Adventure — the mode the client's
+// JOIN THE WORLD ROOM button uses and the mode the event course is
+// built for. A create request can never pick a different mode for the
+// fixed world code (2026-12-31 fix: one anonymous boss-mode create used
+// to poison the room and lock every real player out with a mode error).
+const WORLD_ROOM_MODE = "level";
 function frogDropWaitingOpen(now = Date.now()) {
   return now >= EVENT_WAIT_START_MS && now < EVENT_CAP_END_MS;
 }
@@ -1086,10 +1092,13 @@ export default {
         const worldResponse = await worldRoom.fetch("https://room.internal/create", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ mode }),
+          body: JSON.stringify({ mode: WORLD_ROOM_MODE, world: true }),
         });
-        if (worldResponse.ok || worldResponse.status === 409) {
-          return json({ code: WORLD_ROOM_CODE, mode, capacity: reportedCapacity() }, worldResponse.status === 409 ? 200 : 201, headers);
+        const worldResult = await worldResponse.json().catch(() => ({}));
+        if (worldResponse.ok) {
+          // Report the room's ACTUAL mode (never the requested one), so a
+          // caller can never be told the world room is in a mode it is not.
+          return json({ code: WORLD_ROOM_CODE, mode: worldResult.mode || WORLD_ROOM_MODE, capacity: reportedCapacity() }, worldResponse.status, headers);
         }
         return json({ error: "Could not open the world room. Please try again." }, 503, headers);
       }
@@ -1178,9 +1187,33 @@ export class FrogRoom {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/create" && request.method === "POST") {
-      if (this.roomCreated) return json({ error: "Room code already exists." }, 409);
       const body = await readJsonObject(request);
       if (!body) return json({ error: "Send a JSON object with a game mode." }, 400);
+      // World room create (2026-12-31 fix): the fixed Big Frog Drop room
+      // always plays the canonical event mode. The requested mode is
+      // ignored; a room that already exists in another mode (poisoned by
+      // an early mismatched create) is healed back to the canonical
+      // mode, and the response reports the room's ACTUAL mode.
+      if (body.world === true) {
+        if (!this.roomCreated) {
+          this.roomCreated = true;
+          this.roomMode = WORLD_ROOM_MODE;
+          this.roomStartedAt = Date.now();
+          this.hostId = "";
+          this.raceStart = null;
+          this.finishes = [];
+          await this.ctx.storage.delete(["hostId", "raceStart", "finishes", "joinSeq"]);
+          await this.ctx.storage.put({ created: true, mode: WORLD_ROOM_MODE, startedAt: this.roomStartedAt });
+          await this.ctx.storage.setAlarm(Date.now() + ROOM_IDLE_TTL_MS);
+          return json({ ok: true, mode: this.roomMode, created: true }, 201);
+        }
+        if (this.roomMode !== WORLD_ROOM_MODE) {
+          this.roomMode = WORLD_ROOM_MODE;
+          await this.ctx.storage.put("mode", WORLD_ROOM_MODE);
+        }
+        return json({ ok: true, mode: this.roomMode, created: false });
+      }
+      if (this.roomCreated) return json({ error: "Room code already exists." }, 409);
       if (!ALLOWED_MODES.has(body.mode)) return json({ error: "Invalid game mode." }, 400);
       this.roomCreated = true;
       this.roomMode = body.mode;
