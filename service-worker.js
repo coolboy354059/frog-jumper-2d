@@ -1,3 +1,4 @@
+// 2026-12-31 — Redeploy trigger: ship the Frog Drop fixes (cache v32) to Pages.
    /* Frog Jumper offline support. Update CACHE_VERSION whenever the game shell changes. */ 
 const SCOPE_URL = new URL(self.registration.scope);
 const CACHE_PREFIX = 'frog-jumper-shell-' + encodeURIComponent(SCOPE_URL.pathname) + '-';
