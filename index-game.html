@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP EVENT COURSE: for tonight's party only, the Adventure course is capped at 35 levels. While the Big Frog Drop event window is live (Dec 31, 10:00 PM ET to Jan 1, 12:45 AM ET — the same window the banner and the attendance rewards already use), finishing level 35 completes the course with the usual win screen; the progress bar and win text count 35 too. Boss Fight keeps its own 45 stages. Outside the window everything is exactly as before: the full 105-level course, with all level data and all saved progress untouched — levels past 35 simply wait for tomorrow. -->
 <!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP REWARD GATE FIX: joining a multiplayer room used to save the name box's untouched placeholder 'Frog' as the player's frog name, so guests who never set a name passed the reward check and earned the event skin + achievement anyway. The join/create/world-room buttons now only save a name the player actually chose (typed in the box, or their saved frog name it was prefilled with); the placeholder is used for the room only and never saved, so nameless guests earn nothing, exactly as the event banner promises. Named players are unaffected. -->
 <!-- CHANGE LOG: 2026-12-31 — PARTY LOBBY BACKGROUND: during the Big Frog Drop window the multiplayer lobby gets a festive AI-painted backdrop (gold party frog, fireworks, confetti — assets/big-frog-drop-bg.webp) behind the lobby card. Outside the window the lobby looks exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — LOBBY FIX: the multiplayer lobby card never rendered (the waiting screen showed only the blurred game) because showMultiplayerLobby used an esc() helper that only existed as a local inside other screens. Added a top-level esc() for the lobby. The join itself always worked; only the lobby panel was missing. -->
@@ -435,6 +436,10 @@
   const PLAYER_W = 36, PLAYER_H = 36;
   const FIXED_DT = 1 / 120;
   const TOTAL_LEVELS = 105;
+  // Big Frog Drop event course (2026-12-31): while the party window is
+  // live the Adventure course stops at this many levels. See
+  // currentModeTotalLevels().
+  const EVENT_COURSE_LEVELS = 35;
   const BOSS_TOTAL_LEVELS = 45;
   const COINS_PER_LEVEL = 5;
   const TOTAL_COINS = TOTAL_LEVELS * COINS_PER_LEVEL;
@@ -721,7 +726,17 @@
   let previousGamepadNavPrev=false;
   function syncHorizontalInput(){input.left=keyboardInput.left||joystickInput.left||gamepadInput.left;input.right=keyboardInput.right||joystickInput.right||gamepadInput.right;}
   const MAX_LIVES = 25;
-  function currentModeTotalLevels(){return gameMode==='boss'?BOSS_TOTAL_LEVELS:TOTAL_LEVELS;}
+  function currentModeTotalLevels(){
+    if(gameMode==='boss')return BOSS_TOTAL_LEVELS;
+    // Big Frog Drop event course (2026-12-31): while the party window is
+    // live, the Adventure course is capped at EVENT_COURSE_LEVELS, so
+    // finishing that level completes the course. frogDropInWindow() is
+    // the same window check the banner and the attendance rewards use.
+    // Outside the window the full course is in play, exactly as before;
+    // level data and saved progress are never touched by the cap.
+    if(frogDropInWindow())return Math.min(EVENT_COURSE_LEVELS,TOTAL_LEVELS);
+    return TOTAL_LEVELS;
+  }
   function currentModeLevels(){return gameMode==='boss'?BOSS_LEVELS:LEVELS;}
   function currentModeTotalCoins(){return currentModeTotalLevels()*COINS_PER_LEVEL;}
 
