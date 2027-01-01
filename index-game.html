@@ -1,3 +1,4 @@
+<!-- CHANGE LOG: 2026-12-31 — BIG FROG DROP REWARD GATE FIX: joining a multiplayer room used to save the name box's untouched placeholder 'Frog' as the player's frog name, so guests who never set a name passed the reward check and earned the event skin + achievement anyway. The join/create/world-room buttons now only save a name the player actually chose (typed in the box, or their saved frog name it was prefilled with); the placeholder is used for the room only and never saved, so nameless guests earn nothing, exactly as the event banner promises. Named players are unaffected. -->
 <!-- CHANGE LOG: 2026-12-31 — PARTY LOBBY BACKGROUND: during the Big Frog Drop window the multiplayer lobby gets a festive AI-painted backdrop (gold party frog, fireworks, confetti — assets/big-frog-drop-bg.webp) behind the lobby card. Outside the window the lobby looks exactly as before. -->
 <!-- CHANGE LOG: 2026-12-31 — LOBBY FIX: the multiplayer lobby card never rendered (the waiting screen showed only the blurred game) because showMultiplayerLobby used an esc() helper that only existed as a local inside other screens. Added a top-level esc() for the lobby. The join itself always worked; only the lobby panel was missing. -->
 <!-- CHANGE LOG: 2026-12-31 — WORLD ROOM: during the Big Frog Drop window (4 PM ET Dec 31 to 12:45 AM ET Jan 1) multiplayer becomes ONE worldwide room. The worker accepts the fixed room code PARTY1 on room create while the window is open — the first frog creates it, everyone else gets the same code back — and the client shows a single JOIN THE WORLD ROOM button (Level Adventure) with the private create/join controls hidden. Outside the window nothing changes: random codes and the normal 10-frog rooms work exactly as before. -->
@@ -2759,6 +2760,23 @@
     modeInput.addEventListener('blur',()=>setControllerModeEditing(false));
     if(typeof prefill.name==='string')nameInput.value=prefill.name.slice(0,16)||'Frog';
     else if(getFrogName())nameInput.value=getFrogName();
+    // Reward-gate fix (2026-12-31): track whether the player actually
+    // typed in the name box. The box starts filled with the placeholder
+    // 'Frog', and joining used to save that placeholder as the player's
+    // frog name — which then passed the Big Frog Drop reward check, so
+    // guests who never set a name earned the event rewards anyway.
+    let nameEdited=false;
+    nameInput.addEventListener('input',()=>{nameEdited=true;});
+    const claimJoinName=()=>{
+      const typed=nameInput.value.trim().slice(0,16);
+      // Save the name only when it is really the player's own: they typed
+      // it here, or it is the saved frog name the box was prefilled with.
+      // The untouched placeholder is used for the room only, never saved,
+      // so a nameless guest's getFrogName() stays empty and the reward
+      // gate in maybeGrantFrogDropRewards() keeps working.
+      if(typed&&(nameEdited||getFrogName()))setFrogName(typed);
+      return typed||'Frog';
+    };
     if(['level','race','boss','infinite'].includes(prefill.mode))modeInput.value=prefill.mode;
     codeInput.removeAttribute('maxlength');
     codeInput.placeholder='ABC234';
@@ -2798,7 +2816,7 @@
       let worldBusy=false;
       worldBtn.addEventListener('click',async()=>{
         if(worldBusy)return;worldBusy=true;worldBtn.disabled=true;
-        const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode='level';
+        const name=claimJoinName();const mode='level';
         const attemptId=beginAttempt();const controller=multiplayerRequestController;
         status.textContent='Opening the world room...';
         try{
@@ -2809,7 +2827,7 @@
       });
     }
     createButton.addEventListener('click',async()=>{
-      const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode=modeInput.value;
+      const name=claimJoinName();const mode=modeInput.value;
       const attemptId=beginAttempt();const controller=multiplayerRequestController;
       status.textContent='Creating your room...';
       try{
@@ -2819,7 +2837,7 @@
       }catch(error){if(attemptId===multiplayerAttemptId)fail(error.message||'Could not create the room.');}
     });
     joinButton.addEventListener('click',async()=>{
-      const name=nameInput.value.trim().slice(0,16)||'Frog';setFrogName(name);const mode=modeInput.value;const code=normalizeRoomCode(codeInput.value);
+      const name=claimJoinName();const mode=modeInput.value;const code=normalizeRoomCode(codeInput.value);
       if(!/^[A-HJ-NP-Z2-9]{6}$/.test(code)){status.textContent='Enter a valid 6-character room code.';return;}
       const attemptId=beginAttempt();
       status.textContent='Joining room '+code+'...';
